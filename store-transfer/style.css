@@ -508,3 +508,16 @@ html, body { max-width: 100%; overflow-x: clip; }
 
 .workflow-table [data-store-reason-caption] { white-space:normal; overflow-wrap:anywhere; }
 @media(max-width:760px) { .workflow-table td:has(.store-reason-field) { grid-template-columns:minmax(0,1fr); } }
+
+/* Non-SKU requests use their own form; never share product quantity selectors. */
+.special-requests-section { margin-block: 1.5rem; padding: 1.25rem; border: 1px solid var(--line, #d8e4e8); border-radius: 18px; background: #fbf8f1; min-width: 0; }
+.special-requests-section p, .special-request-card { overflow-wrap: anywhere; }
+.special-request-card { padding: 1rem; margin-block: 1rem; border: 1px solid #d8e4e8; border-radius: 14px; background: #fff; min-width: 0; }
+.special-request-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem; }
+.special-request-fields label { display: grid; gap: .3rem; min-width: 0; }
+.special-request-fields input, .special-request-fields textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.special-request-card dl { display: grid; grid-template-columns: minmax(5rem,auto) minmax(0,1fr); gap: .5rem 1rem; }
+.special-request-card dd { margin: 0; white-space: pre-wrap; }
+.special-requests-section button { max-width: 100%; white-space: normal; }
+.special-requests-section [hidden] { display: none !important; }
+@media(max-width:600px) { .special-request-fields { grid-template-columns: minmax(0,1fr); } .special-requests-section { padding: .75rem; } }

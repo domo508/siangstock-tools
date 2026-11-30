@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261130-store-reasons-r1";
+  const APP_VERSION = "20261130-special-requests-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -1808,12 +1808,13 @@
     const scheduleText = Object.values(schedule).map((row) => `${row.storeCode} 本批${row.currentArrivalDate}／下一輪${row.nextArrivalDate}`).join("；");
     const activeCorrection = p.storeStatuses.find((row) => row.correction_mode);
     const correctionNotice = activeCorrection ? `<p class="result-alert warn"><strong>${activeCorrection.correction_mode === "store" ? "已退回門市修改" : "總部更正中"}：</strong>${escapeHtml(activeCorrection.store_code)}・第${escapeHtml(activeCorrection.correction_revision)}版・${escapeHtml(activeCorrection.correction_reason || "未填原因")}。原核准內容已保留，重新核准後才可產生ERP。</p>` : "";
-    $("batch-detail").innerHTML = `<p class="eyebrow">${escapeHtml(p.batch.week_key)}</p><h2>${escapeHtml(p.batch.id)}</h2><p>${state.config.role === "store" ? "本店回覆期限" : "共同回覆期限"}：${escapeHtml(deadlineLabel(replyDeadline(p,p.storeStatuses.find(row=>row.store_code===state.config.storeCode))))}（台北時間）・批次狀態：${escapeHtml(batchStatusLabel(p.batch.status))}</p>${scheduleText ? `<p class="status-line">到店日快照：${escapeHtml(scheduleText)}</p>` : ""}${supersededNotice}${correctionNotice}${storeFilterBar("batch", storeCodes, state.batchStore)}${skuFilterBar("batch", state.batchSku)}${changeFilterBar()}${replyDeadlinePanel(p)}${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}${state.config.role === "store" ? `<p class="store-reason-help">新增／加量請從5項原因選擇；減量／刪除請從3項原因選擇。未改量可留白；舊原因會保留，改量後須重新選擇適用原因。</p>` : ""}${itemTable(p)}${replyExtensionHistory(p)}<div class="detail-actions">${detailActions(p)}</div><section data-blocking-list class="blocking-list result-alert danger" aria-live="polite" hidden></section><p id="dialog-status" class="status-line"></p>`;
+    $("batch-detail").innerHTML = `<p class="eyebrow">${escapeHtml(p.batch.week_key)}</p><h2>${escapeHtml(p.batch.id)}</h2><p>${state.config.role === "store" ? "本店回覆期限" : "共同回覆期限"}：${escapeHtml(deadlineLabel(replyDeadline(p,p.storeStatuses.find(row=>row.store_code===state.config.storeCode))))}（台北時間）・批次狀態：${escapeHtml(batchStatusLabel(p.batch.status))}</p>${scheduleText ? `<p class="status-line">到店日快照：${escapeHtml(scheduleText)}</p>` : ""}${supersededNotice}${correctionNotice}${storeFilterBar("batch", storeCodes, state.batchStore)}${skuFilterBar("batch", state.batchSku)}${changeFilterBar()}${replyDeadlinePanel(p)}${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}${state.config.role === "store" ? `<p class="store-reason-help">新增／加量請從5項原因選擇；減量／刪除請從3項原因選擇。未改量可留白；舊原因會保留，改量後須重新選擇適用原因。</p>` : ""}${itemTable(p)}<section class="special-requests-section" data-special-requests></section>${replyExtensionHistory(p)}<div class="detail-actions">${detailActions(p)}</div><section data-blocking-list class="blocking-list result-alert danger" aria-live="polite" hidden></section><p id="dialog-status" class="status-line"></p>`;
     $("batch-detail").querySelector(".detail-actions").insertAdjacentHTML("beforebegin", perStoreActions(p));
     $("batch-detail").querySelectorAll("textarea.reason-input").forEach(autoSizeReasonField);
     $("batch-dialog").showModal();
     const bulkHost=$("batch-detail").querySelector("[data-bulk-supply]");
     if(bulkHost) window.StoreTransferBulkSupply.mount(bulkHost,{api,batchId:p.batch.id,refresh:refreshBatchSupply,isBusy:()=>Boolean(state.dialogBusy),setBusy:value=>{state.dialogBusy=value;}});
+    state.specialRequests = window.StoreTransferSpecialRequests.mount($("batch-detail").querySelector('[data-special-requests]'),{api,batch:p,config:state.config,isBusy:()=>Boolean(state.dialogBusy),setBusy:value=>{state.dialogBusy=value;}});
     applyStoreFilter("batch", state.batchStore);
     refreshDialogQuantityWarnings();
   }
@@ -1854,7 +1855,8 @@
     if (unsavedRemove) { const row = unsavedRemove.closest("tr"), warning = row.nextElementSibling?.matches("[data-quantity-warning]") ? row.nextElementSibling : null; warning?.remove(); row.remove(); applyResultFilters("batch"); refreshDialogQuantityWarnings(); return; }
     const removeItem = event.target.closest("[data-remove-item]");
     if (removeItem) { removeDialogItem(removeItem); return; }
-    const button = event.target.closest("[data-action]"); if (!button) return;
+    const button = event.target.closest("[data-action]");
+    if(button && state.specialRequests?.hasUnsaved()){ $("dialog-status").textContent="特殊項目有尚未暫存的輸入，請先在特殊項目區暫存或送出，再操作商品；目前內容保留。"; return; } if (!button) return;
     if (state.dialogBusy) return;
     const action = button.dataset.action, batch = state.activeBatch; button.disabled = true;
     state.dialogBusy = true;
@@ -2107,6 +2109,7 @@
     if(state.config.role==='supervisor') return S('查看所屬區域成效', '可選區域合計或單店及比較區間；本帳號唯讀，不需進行補貨建議或覆核。', '#performance-period');
     if(document.activeElement?.closest('#performance-panel')) return S('查看週調撥成效', '選擇門市與比較區間；資料不足時先核對來源覆蓋。更新只讀取，不更改批次。', '#performance-period');
     if ($('display-exception-dialog').open) return S('設定本店展示例外', '確認貨號、展示數量與原因，再自行儲存；不會變更其他門市。', '#display-exception-form');
+    if($('batch-dialog').open && document.activeElement?.closest('[data-special-requests]')) return S('處理無品號特殊項目',document.querySelector('[data-special-status]')?.textContent||'在特殊項目區獨立暫存、送出或核准；一般商品不會連動。','[data-special-requests]');
     if ($('batch-dialog').open) return S('核對目前調撥批次', '依本批狀態核對數量、原因及可用操作；確認、核准與下載仍須自行按下。', '#batch-detail');
     if ($('collaboration-dialog').open) return S('核對 A/B 協作內容', '請先核對差異與人工決策，再依原有權限操作。', '#collaboration-detail');
     if (state.config.role==='store') return S('下一步：查看本店待確認批次', '開啟本店批次核對建議；如需更改數量，填寫原因後再自行送出。', '#store-batches');
