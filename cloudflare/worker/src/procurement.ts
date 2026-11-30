@@ -954,6 +954,23 @@ async function listCollaborationDrafts(request: Request, env: ProcurementEnv): P
   return json({ month: requestedMonth, drafts: rows.results.map((row) => serializeCollaborationDraft(row)) });
 }
 
+// Read-only: reuse company permissions and original snapshot/hash; never restore or write a workflow.
+async function latestDecisionSource(request: Request, env: ProcurementEnv): Promise<Response> {
+  await verifyCompanyUser(request, procurementAccess(env));
+  const row = await env.DB.prepare(
+    `SELECT id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, payload_encoding, payload, payload_sha256, revision, created_at, created_by, updated_at, updated_by
+     FROM procurement_collaboration_drafts
+     WHERE removed_at IS NULL AND stage = 'analysis'
+       AND (work_unit_label = '' OR work_unit_label = '尚未選擇審核單位')
+       AND (work_unit_ids IS NULL OR work_unit_ids = '[]')
+     ORDER BY CASE WHEN COALESCE(NULLIF(parent_batch_id, ''), id) GLOB 'PLAN-[0-9]*-*'
+       THEN substr(COALESCE(NULLIF(parent_batch_id, ''), id), 6, 14)
+       ELSE replace(replace(replace(replace(substr(created_at, 1, 19), '-', ''), ':', ''), 'T', ''), ' ', '') END DESC,
+       created_at DESC, id DESC LIMIT 1`
+  ).first<Record<string, unknown>>();
+  return json({ draft: row ? serializeCollaborationDraft(row, true) : null });
+}
+
 async function getCollaborationDraft(request: Request, env: ProcurementEnv, draftId: string): Promise<Response> {
   await verifyCompanyUser(request, procurementAccess(env));
   const id = string(draftId, "協作草稿編號", 100);
@@ -1785,6 +1802,7 @@ export async function procurementRoute(request: Request, env: ProcurementEnv): P
   if (reconciliationConfirmMatch && request.method === "POST") return confirmErpReconciliation(request, env, decodeURIComponent(reconciliationConfirmMatch[1]));
   const reconciliationSourceErrorMatch = url.pathname.match(/^\/api\/procurement\/erp-reconciliations\/([^/]+)\/source-error$/);
   if (reconciliationSourceErrorMatch && request.method === "POST") return markErpReconciliationSourceError(request, env, decodeURIComponent(reconciliationSourceErrorMatch[1]));
+  if (url.pathname === "/api/procurement/decision-source" && request.method === "GET") return latestDecisionSource(request, env);
   if (url.pathname === "/api/procurement/collaboration-drafts" && request.method === "GET") return listCollaborationDrafts(request, env);
   const collaborationDraftMatch = url.pathname.match(/^\/api\/procurement\/collaboration-drafts\/([^/]+)$/);
   if (collaborationDraftMatch && request.method === "GET") return getCollaborationDraft(request, env, decodeURIComponent(collaborationDraftMatch[1]));

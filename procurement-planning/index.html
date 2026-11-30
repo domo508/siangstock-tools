@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://openidconnect.googleapis.com https://www.googleapis.com https://sheets.googleapis.com https://gmail.googleapis.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
   <title>庫存採購規劃｜翔仔居家</title>
   <link rel="stylesheet" href="../cost-analysis/style.css?v=20260828-procurement-r1">
-  <link rel="stylesheet" href="style.css?v=20261130-procurement-sku-keyword-r1">
+  <link rel="stylesheet" href="style.css?v=20261130-procurement-decision-query-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -446,6 +446,7 @@
       </details>
     </section>
 
+    <a class="secondary-button" href="#decision-query-card">查詢商品採購原因</a>
     <section id="result-panel" class="panel results stage-panel stage-two-results" aria-labelledby="result-title" hidden>
       <div class="section-heading">
         <div><p class="eyebrow"><span class="stage-number" aria-hidden="true">4</span> 建議與分批審核</p><h2 id="result-title">總部採購與工廠寄庫建議</h2></div>
@@ -529,6 +530,27 @@
         </details>
         <div class="activity-transfer-actions"><button id="publish-transfer-activity" class="primary-button" type="button" disabled>發布至週調撥總部</button><button id="read-transfer-activity-feedback" class="secondary-button" type="button" disabled>核對門市分配回饋</button></div><p id="transfer-activity-status" role="status"></p><div id="transfer-activity-feedback"></div>
       </section>
+    </section>
+
+    <section id="decision-query-card" class="panel decision-query" aria-labelledby="decision-query-title">
+      <div class="section-heading"><div><p class="eyebrow">唯讀查詢 · 採購原因追溯</p><h2 id="decision-query-title">商品採購判斷查詢</h2></div></div>
+      <p>查詢包含建議量為0的商品。使用原批次庫存與規則快照，不需重匯四檔；不是即時ERP庫存，也不會重算、切換或更動正在操作的批次。</p>
+      <div class="decision-controls">
+        <label>查詢來源<select id="decision-source"><option value="latest">最新公司共用母批次</option><option value="current">目前開啟的批次</option></select></label>
+        <button id="decision-load" class="secondary-button" type="button">讀取／重新整理來源</button>
+      </div>
+      <p id="decision-source-info" class="source-provenance">等待公司登入後讀取最近一次共用母批次。</p>
+      <details><summary>查看原計算主檔與規則版本</summary><p id="decision-provenance"></p></details>
+      <div class="decision-controls">
+        <label>品名／品號關鍵字<input id="decision-keyword" type="search" maxlength="200" placeholder="例如：足底紓壓、S220"></label>
+        <label>供應商<select id="decision-supplier"><option value="">全部供應商</option></select></label>
+        <label>判斷結果<select id="decision-filter"><option value="">全部結果</option><option value="positive">有建議採購</option><option value="zero">無建議採購</option><option value="review">資料／限制待確認</option><option value="default">使用預設供應週期</option></select></label>
+      </div>
+      <label>批次查完整品號（選填；與上方條件同時篩選）<textarea id="decision-skus" rows="3" maxlength="12000" placeholder="S22093&#10;S22094&#10;支援換行、空白、逗號；最多500個品號"></textarea></label>
+      <div class="decision-controls"><button id="decision-search" class="primary-button" type="button">查詢</button><button id="decision-clear" class="secondary-button" type="button">清除條件</button></div>
+      <p id="decision-status" class="main-status" role="status" aria-live="polite">可先輸入條件，來源讀取完成後按查詢。</p>
+      <div id="decision-results" class="decision-results"></div>
+      <button id="decision-more" class="secondary-button" type="button" hidden>顯示更多結果</button>
     </section>
 
     <section id="workflow-panel" class="panel workflow-panel stage-panel stage-three" aria-labelledby="workflow-title">
@@ -661,23 +683,24 @@
   <script src="xlsx-style-runtime.js?v=20260930-month-end-r1"></script>
   <script src="../inventory/assets/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="core.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="core.js?v=20261130-procurement-decision-query-r1"></script>
   <script src="seasonal-model.js?v=20260918-seasonal-spring-r1"></script>
-  <script src="master-source-guard.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="google-sources.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="master-source-guard.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="google-sources.js?v=20261130-procurement-decision-query-r1"></script>
   <script src="../store-transfer/core.js?v=20261027-activity-transfer-r6"></script>
   <script src="../store-transfer/activity.js?v=20261130-sku-keyword-r1"></script>
-  <script src="activity-planning.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="shortage-batch.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="activity-period.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="activity-registry.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="activity-planning.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="shortage-batch.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="activity-period.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="activity-registry.js?v=20261130-procurement-decision-query-r1"></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="guidance.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="puyouma-order.js?v=20261130-procurement-sku-keyword-r1"></script>
-  <script src="puyouma-order-ui.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="guidance.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="puyouma-order.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="puyouma-order-ui.js?v=20261130-procurement-decision-query-r1"></script>
   <script src="../store-transfer/core.js?v=20261130-sku-keyword-r1"></script>
   <script src="../store-transfer/new-products-core.js?v=20261116-new-product-allocation-r3"></script>
-  <script src="app.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="decision-query.js?v=20261130-procurement-decision-query-r1"></script>
+  <script src="app.js?v=20261130-procurement-decision-query-r1"></script>
 </body>
 </html>

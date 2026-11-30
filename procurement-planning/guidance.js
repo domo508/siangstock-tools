@@ -12,6 +12,7 @@
   }
   function resolve(s){
     if(!s.loggedIn)return step('先確認公司登入與權限','請查看帳號與載入訊息；接續批次也需要公司權限。','#account-badge');
+    if(s.context==='decision-query')return step('商品採購判斷查詢','核對來源日期後輸入品名、品號或批次品號，再按查詢；不必重匯四檔，查詢不會切換採購批次。','#decision-query-card');
     if(s.summaryBusy)return step(s.approved?'核准已完成，正在處理摘要／同步':'正在核准／處理摘要','請等待原操作結果，不要重複核准；這個階段不需要重新匯入四類來源檔案。','#workflow-status',true);
     if(s.context==='activity-settings'){
       if(s.activityBusy)return step('正在讀取／保存活動設定','請等本次活動操作結果；不需匯入四類來源。','#activity-registry-status',true);
@@ -52,6 +53,7 @@
     return step(s.analyzeReady?'下一步：產生採購建議':'確認必要來源與計算基準','核對日期、來源及季節模型後，再自行按原本的執行按鈕。',s.analyzeReady?'#analyze-button':'#source-title');
   }
   function progress(s){
+    if(s.context==='decision-query')return {message:'唯讀查詢：來源與查詢結果顯示於商品採購判斷查詢卡片'};
     if(s.summaryBusy)return {message:s.approved?'回匯／核准：已核准，摘要或後續同步處理中':'回匯／核准：正在處理本批次'};
     if(s.context==='activity-settings')return {message:'目前步驟：活動日期／目標設定（與新建採購匯入分開）'};
     if(s.context==='activity-handoff')return {message:'目前步驟：門市活動分配／保存／發布（沿用原批次）'};

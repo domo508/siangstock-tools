@@ -1246,3 +1246,20 @@ body.history-readonly .stage-two, body.history-readonly .stage-three, body.histo
 @media(max-width: 420px) { .puyouma-order-dialog { padding: 16px; } .puyouma-order-actions button { width: 100%; } }
 
 .source-provenance { overflow-wrap: anywhere; word-break: break-word; }
+
+/* Procurement decision lookup: independent cards prevent horizontal scrolling. */
+.decision-query { scroll-margin-top: 100px; }
+.decision-controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin:14px 0; }
+.decision-controls label { flex:1 1 210px; min-width:0; }
+.decision-query input,.decision-query select,.decision-query textarea { width:100%; max-width:100%; box-sizing:border-box; }
+.decision-query textarea { margin:6px 0; padding:12px; }
+.decision-query p,.decision-query dd { overflow-wrap:anywhere; }
+.decision-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); gap:14px; }
+.decision-item { padding:18px; border:1px solid var(--line,#d8e4e8); border-radius:16px; background:#fff; min-width:0; }
+.decision-item h3 { margin:0 0 8px; font-size:1rem; overflow-wrap:anywhere; }
+.decision-item dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.decision-item dl div { min-width:0; background:#eef6f8; padding:10px; border-radius:8px; }
+.decision-item dt { color:#64778a; font-size:.85rem; }
+.decision-item dd { margin:4px 0 0; font-weight:600; }
+.decision-item .decision-reason { padding:10px; border-left:3px solid #176b87; background:#f7fafb; }
+@media(max-width:480px){.decision-controls{align-items:stretch}.decision-controls>*{flex-basis:100%;max-width:100%}.decision-item{padding:12px}}
