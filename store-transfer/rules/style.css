@@ -49,3 +49,6 @@
   .inline-control .secondary-button, .section-heading .secondary-button { width: 100%; }
   .version-warning { align-items: stretch; flex-direction: column; padding: 14px 18px; }
 }
+
+/* Conditional fields must respect hidden even when the group uses display:grid. */
+.field-group[hidden], .store-checkboxes[hidden] { display: none !important; }

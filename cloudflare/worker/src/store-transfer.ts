@@ -191,7 +191,7 @@ function storeReplyDeadline(batch: Record<string, unknown>, store: Record<string
 async function extendStoreReply(request: Request, env: StoreTransferEnv, batchId: string, requestedStore: string): Promise<Response> {
   requireSameOrigin(request, env);
   const who = await actor(request, env); assertHq(who.role);
-  if (request.headers.get("X-Store-Transfer-Version") !== "20261130-special-requests-r1") throw new RequestValidationError("回覆期限功能已有新版，請重新載入最新版。", 409);
+  if (request.headers.get("X-Store-Transfer-Version") !== "20261130-sku-keyword-r1") throw new RequestValidationError("回覆期限功能已有新版，請重新載入最新版。", 409);
   const storeCode = visibleStore(requestedStore, who.role, who.storeCode);
   if (!storeCode) throw new RequestValidationError("必須指定門市。");
   const input = await readBody(request, 8192);
@@ -301,9 +301,10 @@ function validateTransferRulePayload(input: Record<string, unknown>): { transfer
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(id) || seenIds.has(id)) throw new RequestValidationError("周調撥適用規則編號格式錯誤或重複。");
     seenIds.add(id);
     if (!name || name.length > 100) throw new RequestValidationError("規則名稱不可空白或超過100字。");
-    if (!["sku", "keyword"].includes(matchType)) throw new RequestValidationError(`規則「${name}」的命中方式錯誤。`);
+    if (!["sku", "keyword", "sku_keyword"].includes(matchType)) throw new RequestValidationError(`規則「${name}」的命中方式錯誤。`);
     if (matchType === "sku" && (!/^[A-Z0-9][A-Z0-9._/-]{0,79}$/.test(sku) || !productName || productName.length > 300)) throw new RequestValidationError(`規則「${name}」須包含有效ERP品號與商品品名。`);
     if (matchType === "keyword" && (!keywords.length || keywords.length > 10 || keywords.some((keyword) => keyword.length > 50))) throw new RequestValidationError(`規則「${name}」須包含1至10個品名關鍵字。`);
+    if (matchType === "sku_keyword" && (!keywords.length || keywords.length > 10 || keywords.some(keyword => keyword.length > 50 || !/^[A-Z0-9._/-]+$/i.test(keyword) || !/[A-Z0-9]/i.test(keyword)))) throw new RequestValidationError(`規則「${name}」須包含1至10個有效品號關鍵字；請輸入英文字母、數字或品號分隔符號，不支援萬用字元。`);
     if (!["any", "all"].includes(keywordMode) || !["exclude", "allow", "include_period"].includes(action)) throw new RequestValidationError(`規則「${name}」的比對或動作格式錯誤。`);
     if (!["all", "selected"].includes(storeScope) || stores.some((store) => !storeCodes.has(store)) || (storeScope === "selected" && !stores.length)) throw new RequestValidationError(`規則「${name}」的適用門市錯誤。`);
     if (!["always", "date_range", "annual", "campaign"].includes(scheduleMode)) throw new RequestValidationError(`規則「${name}」的生效方式錯誤。`);
@@ -311,7 +312,7 @@ function validateTransferRulePayload(input: Record<string, unknown>): { transfer
     if (scheduleMode === "annual" && (!/^\d{2}-\d{2}$/.test(startMonthDay) || !/^\d{2}-\d{2}$/.test(endMonthDay))) throw new RequestValidationError(`規則「${name}」的每年固定期間錯誤。`);
     if (!Number.isInteger(priority) || priority < 0 || priority > 1000) throw new RequestValidationError(`規則「${name}」的優先序須為0至1000的整數。`);
     if (!reasonType || reasonType.length > 50 || reasonNote.length > 300 || campaignId.length > 100 || campaignName.length > 200) throw new RequestValidationError(`規則「${name}」的原因或活動資料格式錯誤。`);
-    return { id, name, enabled: item.enabled !== false, matchType, sku: matchType === "sku" ? sku : "", productName: matchType === "sku" ? productName : "", keywords: matchType === "keyword" ? [...new Set(keywords)] : [], keywordMode, action, storeScope, stores: storeScope === "selected" ? [...new Set(stores)] : [], scheduleMode, startDate, endDate, startMonthDay, endMonthDay, campaignId, campaignName, priority, reasonType, reasonNote };
+    return { id, name, enabled: item.enabled !== false, matchType, sku: matchType === "sku" ? sku : "", productName: matchType === "sku" ? productName : "", keywords: ["keyword", "sku_keyword"].includes(matchType) ? [...new Set(matchType === "sku_keyword" ? keywords.map(keyword => keyword.toUpperCase()) : keywords)] : [], keywordMode, action, storeScope, stores: storeScope === "selected" ? [...new Set(stores)] : [], scheduleMode, startDate, endDate, startMonthDay, endMonthDay, campaignId, campaignName, priority, reasonType, reasonNote };
   });
   return { transferExclusions, applicabilityRules };
 }
@@ -713,7 +714,7 @@ async function createBatch(request: Request, env: StoreTransferEnv): Promise<Res
   requireSameOrigin(request, env);
   const who = await actor(request, env); assertHq(who.role);
   const input = await readBody(request, 10_000_000);
-  if(input.performanceSnapshot != null && request.headers.get('X-Store-Transfer-Version')!=='20261130-special-requests-r1') throw new RequestValidationError('成效資料已有新版，請重新載入最新版後再計算。',409);
+  if(input.performanceSnapshot != null && request.headers.get('X-Store-Transfer-Version')!=='20261130-sku-keyword-r1') throw new RequestValidationError('成效資料已有新版，請重新載入最新版後再計算。',409);
   const collaborationId = String(input.collaborationId || "").normalize("NFKC").trim();
   const collaborationRevision = Number(input.collaborationRevision || 0);
   let collaboration: Record<string, unknown> | null = null;
@@ -1215,7 +1216,7 @@ async function openApprovedCorrection(request: Request, env: StoreTransferEnv, b
 async function approveBatch(request: Request, env: StoreTransferEnv, batchId: string, saveOnly = false, requestedStore?: string): Promise<Response> {
   requireSameOrigin(request, env);
   const who = await actor(request, env); assertHq(who.role);
-  if (requestedStore && request.headers.get("X-Store-Transfer-Version") !== "20261130-special-requests-r1") throw new RequestValidationError("逐店核准已有新版，請重新載入最新版。", 409);
+  if (requestedStore && request.headers.get("X-Store-Transfer-Version") !== "20261130-sku-keyword-r1") throw new RequestValidationError("逐店核准已有新版，請重新載入最新版。", 409);
   const batch = await env.DB.prepare("SELECT status, revision, proposal_date, arrival_schedule FROM store_transfer_batches WHERE id = ? AND deleted_at IS NULL").bind(batchId).first<Record<string, unknown>>();
   if (!batch) throw new RequestValidationError("找不到此週調撥批次。", 404);
   if (!["open", "review"].includes(String(batch.status))) throw new RequestValidationError("此批次目前不可核准。", 409);
@@ -1606,7 +1607,7 @@ async function activityPlans(request: Request, env: StoreTransferEnv, id = ""): 
     return json({ hasMore:rows.results.length>100, plans:await Promise.all(rows.results.slice(0,100).map(async raw=>{const row=raw as Record<string,unknown>,current=await currentActivityRecord(env,row);const {source,config,...metadata}=row;return {...metadata,status:current.status,startProposalDate:current.config.startProposalDate || "",...("settingsOutdated" in current?{settingsOutdated:true}:{})};})) });
   }
   requireSameOrigin(request,env);
-  if(request.headers.get("X-Store-Transfer-Version") !== "20261130-special-requests-r1") throw new RequestValidationError("活動功能已有新版，請重新載入最新版。",409);
+  if(request.headers.get("X-Store-Transfer-Version") !== "20261130-sku-keyword-r1") throw new RequestValidationError("活動功能已有新版，請重新載入最新版。",409);
   const body = await readBody(request,3_000_000), now = new Date().toISOString();
   if (request.method === "POST" && !id) {
     const source = activitySource(body.source), planId = crypto.randomUUID();
@@ -1657,7 +1658,7 @@ async function activityPlans(request: Request, env: StoreTransferEnv, id = ""): 
 
 async function supplyRelease(request: Request, env: StoreTransferEnv, batchId: string): Promise<Response> {
   const who=await actor(request,env); assertHq(who.role);
-  if(request.method==="PUT") { requireSameOrigin(request,env); if(request.headers.get("X-Store-Transfer-Version")!=="20261130-special-requests-r1") throw new RequestValidationError("額度功能已有新版，請重新載入最新版。",409); }
+  if(request.method==="PUT") { requireSameOrigin(request,env); if(request.headers.get("X-Store-Transfer-Version")!=="20261130-sku-keyword-r1") throw new RequestValidationError("額度功能已有新版，請重新載入最新版。",409); }
   const sku=text(new URL(request.url).searchParams.get("sku"),"ERP品號",80).toUpperCase();
   if(!/^[A-Z0-9][A-Z0-9._/-]{0,79}$/.test(sku)) throw new RequestValidationError("ERP品號格式錯誤。");
   const batch=await env.DB.prepare("SELECT status,revision FROM store_transfer_batches WHERE id=? AND deleted_at IS NULL").bind(batchId).first<Record<string,unknown>>();
@@ -1694,7 +1695,7 @@ async function bulkSupplyRelease(request: Request, env: StoreTransferEnv, batchI
   const who=await actor(request,env); assertHq(who.role);
   if(request.method==="PUT") {
     requireSameOrigin(request,env);
-    if(request.headers.get("X-Store-Transfer-Version")!=="20261130-special-requests-r1") throw new RequestValidationError("批次開放已有新版，請重新載入最新版。",409);
+    if(request.headers.get("X-Store-Transfer-Version")!=="20261130-sku-keyword-r1") throw new RequestValidationError("批次開放已有新版，請重新載入最新版。",409);
   }
   const batch=await env.DB.prepare("SELECT status,revision FROM store_transfer_batches WHERE id=? AND deleted_at IS NULL").bind(batchId).first<{status:string;revision:number}>();
   if(!batch) throw new RequestValidationError("找不到此週調撥批次。",404);
@@ -1779,7 +1780,7 @@ export async function storeTransferRoute(request: Request, env: StoreTransferEnv
     return newProductRoute(request,env,await actor(request,env));
   }
   if(url.pathname==='/api/store-transfer/performance-import-context'&&request.method==='GET'){const who=await actor(request,env);assertHq(who.role);return json(await salesPerformanceContext(env.DB,url.searchParams.get('batch')||''));}
-  if(url.pathname==='/api/store-transfer/performance-sales'&&request.method==='POST'){requireSameOrigin(request,env);const who=await actor(request,env);assertHq(who.role);if(request.headers.get('X-Store-Transfer-Version')!=='20261130-special-requests-r1')throw new RequestValidationError('請重新載入最新版。',409);return json(await saveSalesPerformance(env.DB,await readBody(request),who.email));}
+  if(url.pathname==='/api/store-transfer/performance-sales'&&request.method==='POST'){requireSameOrigin(request,env);const who=await actor(request,env);assertHq(who.role);if(request.headers.get('X-Store-Transfer-Version')!=='20261130-sku-keyword-r1')throw new RequestValidationError('請重新載入最新版。',409);return json(await saveSalesPerformance(env.DB,await readBody(request),who.email));}
   if (url.pathname === '/api/store-transfer/performance' && request.method === 'GET') {
     const who=await actor(request,env);
     return json({...(await readPerformance(env.DB,who)),role:who.role,storeCode:who.storeCode || null,stores:Object.fromEntries(Object.entries(STORES).filter(([code])=>who.role!=='store'||code===who.storeCode).map(([code,s])=>[code,{name:s.name}]))});
@@ -1820,7 +1821,7 @@ export async function storeTransferRoute(request: Request, env: StoreTransferEnv
     const who=await actor(request,env);
     if(request.method!=='GET'){
       requireSameOrigin(request,env);
-      if(request.headers.get('X-Store-Transfer-Version')!=='20261130-special-requests-r1')throw new RequestValidationError('特殊項目功能已有新版，請重新載入最新版。',409);
+      if(request.headers.get('X-Store-Transfer-Version')!=='20261130-sku-keyword-r1')throw new RequestValidationError('特殊項目功能已有新版，請重新載入最新版。',409);
     }
     return specialRequestRoute(request,env.DB,who,decodeURIComponent(specialMatch[1]),specialMatch[2]?decodeURIComponent(specialMatch[2]):undefined,request.method==='GET'?undefined:await readBody(request,16000));
   }

@@ -342,9 +342,10 @@ function validateProcurementRules(value: unknown): Record<string, unknown> {
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(id) || seenApplicabilityIds.has(id)) throw new RequestValidationError("周調撥適用規則編號格式錯誤或重複。");
     seenApplicabilityIds.add(id);
     if (!name || name.length > 100) throw new RequestValidationError("周調撥適用規則名稱不可空白或超過100字。");
-    if (!["sku", "keyword"].includes(matchType)) throw new RequestValidationError(`規則「${name}」的命中方式錯誤。`);
+    if (!["sku", "keyword", "sku_keyword"].includes(matchType)) throw new RequestValidationError(`規則「${name}」的命中方式錯誤。`);
     if (matchType === "sku" && (!/^[A-Z0-9][A-Z0-9._/-]{0,79}$/.test(sku) || !productName || productName.length > 300)) throw new RequestValidationError(`規則「${name}」須包含有效ERP品號與商品品名。`);
     if (matchType === "keyword" && (!keywords.length || keywords.length > 10 || keywords.some((keyword) => keyword.length > 50))) throw new RequestValidationError(`規則「${name}」須包含1至10個有效品名關鍵字。`);
+    if (matchType === "sku_keyword" && (!keywords.length || keywords.length > 10 || keywords.some(keyword => keyword.length > 50 || !/^[A-Z0-9._/-]+$/i.test(keyword) || !/[A-Z0-9]/i.test(keyword)))) throw new RequestValidationError(`規則「${name}」須包含1至10個有效品號關鍵字；請輸入英文字母、數字或品號分隔符號，不支援萬用字元。`);
     if (!["any", "all"].includes(keywordMode) || !["exclude", "allow", "include_period"].includes(action)) throw new RequestValidationError(`規則「${name}」的比對或動作格式錯誤。`);
     if (!["all", "selected"].includes(storeScope) || stores.some((store) => !allowedStores.has(store)) || (storeScope === "selected" && !stores.length)) throw new RequestValidationError(`規則「${name}」的適用門市格式錯誤。`);
     if (!["always", "date_range", "annual", "campaign"].includes(scheduleMode)) throw new RequestValidationError(`規則「${name}」的生效方式錯誤。`);
@@ -353,7 +354,7 @@ function validateProcurementRules(value: unknown): Record<string, unknown> {
     if (campaignId.length > 100 || campaignName.length > 200) throw new RequestValidationError(`規則「${name}」的活動資料過長。`);
     if (!Number.isInteger(priority) || priority < 0 || priority > 1000) throw new RequestValidationError(`規則「${name}」的優先序須為0至1000的整數。`);
     if (!reasonType || reasonType.length > 50 || reasonNote.length > 300) throw new RequestValidationError(`規則「${name}」的設定原因格式錯誤。`);
-    return { id, name, enabled: item.enabled !== false, matchType, sku: matchType === "sku" ? sku : "", productName: matchType === "sku" ? productName : "", keywords: matchType === "keyword" ? [...new Set(keywords)] : [], keywordMode, action, storeScope, stores: storeScope === "selected" ? [...new Set(stores)] : [], scheduleMode, startDate, endDate, startMonthDay, endMonthDay, campaignId, campaignName, priority, reasonType, reasonNote };
+    return { id, name, enabled: item.enabled !== false, matchType, sku: matchType === "sku" ? sku : "", productName: matchType === "sku" ? productName : "", keywords: ["keyword", "sku_keyword"].includes(matchType) ? [...new Set(matchType === "sku_keyword" ? keywords.map(keyword => keyword.toUpperCase()) : keywords)] : [], keywordMode, action, storeScope, stores: storeScope === "selected" ? [...new Set(stores)] : [], scheduleMode, startDate, endDate, startMonthDay, endMonthDay, campaignId, campaignName, priority, reasonType, reasonNote };
   });
   const holidays = storeInventory.workdayHolidays == null ? [] : storeInventory.workdayHolidays;
   if (!Array.isArray(holidays) || holidays.length > 100 || holidays.some((date) => !/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)))) throw new RequestValidationError("公司不作業日須為有效 YYYY-MM-DD 日期。");

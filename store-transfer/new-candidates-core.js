@@ -1,6 +1,6 @@
 (function(root){
  'use strict';
- const VERSION='20261130-special-requests-r1';
+ const VERSION='20261130-sku-keyword-r1';
  function normalize(v){return String(v??'').normalize('NFKC').trim();}
  function isCustomSku(value){return /^(?:SA|SB|O)/.test(normalize(value).toUpperCase());}
  function createdDate(value,X){

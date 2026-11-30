@@ -261,6 +261,29 @@ describe("待發貨與A/B測試比對", () => {
     expect(core.buildSuggestions(input).rows).toHaveLength(0);
   });
 
+  it("品號關鍵字只比對品號，英數任意位置與全形大小寫一致，支援任一／全部", () => {
+    const match=(keywords,product,keywordMode="any")=>core.applicabilityRuleMatches({matchType:"sku_keyword",keywords,keywordMode},product,"R00");
+    expect(match(["a10"],{sku:"XA102061-Z",name:"合成商品"})).toBe(true);
+    expect(match(["２０６"],{sku:"A102061",name:"無關品名"})).toBe(true);
+    expect(match(["A10"],{sku:"B009",name:"品名含A10"})).toBe(false);
+    expect(match(["A10","99"],{sku:"A102061"},"any")).toBe(true);
+    expect(match(["A10","99"],{sku:"A102061"},"all")).toBe(false);
+    expect(match(["A10","206"],{sku:"A102061"},"all")).toBe(true);
+    expect(match([],{sku:"A102061"})).toBe(false);
+    expect(core.applicabilityRuleMatches({matchType:"keyword",keywords:["A10"]},{sku:"A102061",name:"合成商品"},"R00")).toBe(false);
+  });
+
+  it("品號關鍵字沿用門市／日期、優先權及硬性排除；未命中輸出完全相同", () => {
+    const input=transferModeInput("formal"),baseline=core.buildSuggestions(input);
+    const r={id:"sku-keyword-test",name:"合成品號規則",enabled:true,matchType:"sku_keyword",keywords:["206"],keywordMode:"any",action:"exclude",storeScope:"selected",stores:["R01"],scheduleMode:"always",priority:90};
+    input.storeInventory={applicabilityRules:[r]}; expect(core.buildSuggestions(input)).toEqual(baseline);
+    r.stores=["R00"];expect(core.buildSuggestions(input).rows).toHaveLength(0);
+    r.scheduleMode="date_range";r.startDate="2027-01-01";r.endDate="2027-01-31";expect(core.buildSuggestions(input)).toEqual(baseline);
+    r.scheduleMode="always";input.storeInventory.applicabilityRules.push({id:"exact-allow-rule",name:"精準優先",matchType:"sku",sku:"A102061",action:"allow",priority:1});
+    expect(core.buildSuggestions(input)).toEqual(baseline);
+    input.storeInventory.transferExclusions=[{sku:"A102061",enabled:true}];expect(core.buildSuggestions(input).rows).toHaveLength(0);
+  });
+
   it("每年固定期間規則只在期間內納入周調撥", () => {
     const input = transferModeInput("formal");
     input.storeInventory = { applicabilityRules: [{ id: "rule-season-1", name: "床包季節限定", enabled: true, matchType: "keyword", keywords: ["床包"], keywordMode: "any", action: "include_period", storeScope: "all", stores: [], scheduleMode: "annual", startMonthDay: "10-01", endMonthDay: "03-31", priority: 60 }] };

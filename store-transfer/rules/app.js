@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "20261102-company-guidance-r1";
+  const APP_VERSION = "20261130-sku-keyword-r1";
   const GOOGLE_READ_SCOPE = "openid email https://www.googleapis.com/auth/drive.readonly";
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const STORE_ORDER = ["R00", "R01", "R03", "R06", "R07", "R10"];
@@ -33,6 +33,8 @@
 
   function normalizedSku(value) { return String(value || "").normalize("NFKC").trim().toUpperCase(); }
   function keywords() { return $("rule-keywords").value.split(/[、,，|｜]/).map((value) => value.normalize("NFKC").trim()).filter(Boolean); }
+  function keywordPreviewKey() { return JSON.stringify([$("match-type").value, keywords().map(value => $("match-type").value === "sku_keyword" ? normalizedSku(value) : value), $("keyword-mode").value]); }
+  function previewProducts(master, rule) { return [...master.values()].filter(product => globalThis.StoreTransferCore.applicabilityRuleMatches({...rule, storeScope:"all"},product,"")).sort((a,b)=>String(a.sku).localeCompare(String(b.sku))); }
   function escapeHtml(value) { return String(value ?? "").replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char])); }
   function markDirty() { state.dirty = true; $("save-rules").disabled = false; $("save-status").textContent = "有尚未儲存的周調撥規則變更。"; }
   function setFormStatus(message, error = false) { $("form-status").textContent = message; $("form-status").classList.toggle("error", error); }
@@ -62,7 +64,11 @@
   function isHardExclusionForm() { return $("match-type").value === "sku" && $("rule-action").value === "exclude" && $("store-scope").value === "all" && $("schedule-mode").value === "always"; }
 
   function syncForm() {
-    const keywordMode = $("match-type").value === "keyword";
+    const keywordMode = $("match-type").value !== "sku";
+    const skuKeyword = $("match-type").value === "sku_keyword";
+    $("keyword-input-label").textContent = skuKeyword ? "品號關鍵字＊" : "品名關鍵字＊";
+    $("rule-keywords").placeholder = skuKeyword ? "例如 A10，或 123,AB" : "例如 法蘭絨，或 出清,特賣";
+    $("keyword-input-help").textContent = skuKeyword ? "比對品號任意位置，不分英文大小寫；多個條件用逗號分隔，不支援*等萬用字元。" : "多個關鍵字可用逗號分隔。";
     $("sku-fields").hidden = keywordMode; $("keyword-fields").hidden = !keywordMode;
     $("selected-stores").hidden = $("store-scope").value !== "selected";
     const schedule = $("schedule-mode").value;
@@ -79,7 +85,7 @@
     $("keyword-mode").value = "any"; $("rule-action").value = "exclude"; $("store-scope").value = "all"; $("schedule-mode").value = "always"; $("priority-level").value = "60";
     $("reason-type").value = "季節商品"; $("reason-note").value = ""; $("rule-enabled").value = "enabled"; $("start-date").value = ""; $("end-date").value = "";
     state.keywordPreviewKey = ""; $("preview-table-wrap").hidden = true; $("preview-rows").replaceChildren();
-    $("match-preview").className = "match-preview"; $("match-preview").innerHTML = "<strong>尚未查找商品</strong><span>輸入ERP品號或品名關鍵字後，先確認命中內容。</span>";
+    $("match-preview").className = "match-preview"; $("match-preview").innerHTML = "<strong>尚未查找商品</strong><span>輸入ERP品號、品號關鍵字或品名關鍵字後，先確認命中內容。</span>";
     setFormStatus(""); syncForm();
   }
 
@@ -139,13 +145,17 @@
   }
 
   async function previewKeywords() {
-    const values = keywords();
-    if (!values.length) return setFormStatus("請至少輸入一個品名關鍵字。", true);
-    $("preview-keywords").disabled = true; setFormStatus("正在讀取最新商品主檔並比對品名…");
+    const requestKey = keywordPreviewKey(), matchType = $("match-type").value, mode = $("keyword-mode").value;
+    const values = keywords(), skuKeyword = $("match-type").value === "sku_keyword", label = skuKeyword ? "品號" : "品名";
+    state.keywordPreviewKey = "";
+    if (skuKeyword && values.some(value => value.length > 50 || !/^[A-Z0-9._/-]+$/i.test(normalizedSku(value)) || !/[A-Z0-9]/i.test(normalizedSku(value)))) return setFormStatus("品號關鍵字請輸入英文字母、數字或品號分隔符號，不支援萬用字元。", true);
+    if (!values.length || values.length > 10 || values.some(value=>value.length>50)) return setFormStatus("請輸入1至10個關鍵字，每個不超過50字。", true);
+    $("preview-keywords").disabled = true; setFormStatus(`正在讀取最新商品主檔並比對${label}…`);
     try {
-      const master = await loadLatestProductMaster(); const all = $("keyword-mode").value === "all";
-      const matches = [...master.values()].filter((product) => { const name = String(product.name || "").normalize("NFKC").toLowerCase(); return all ? values.every((value) => name.includes(value.toLowerCase())) : values.some((value) => name.includes(value.toLowerCase())); });
-      state.keywordPreviewKey = `${values.join("|")}|${$("keyword-mode").value}`;
+      const master = await loadLatestProductMaster();
+      if (requestKey !== keywordPreviewKey()) throw new Error("查找期間條件已變更，請重新查找並預覽。");
+      const matches = previewProducts(master,{matchType,keywords:values,keywordMode:mode});
+      state.keywordPreviewKey = matches.length ? keywordPreviewKey() : "";
       $("preview-rows").innerHTML = matches.slice(0, 20).map((product) => `<tr><td><strong>${escapeHtml(product.sku)}</strong></td><td>${escapeHtml(product.name)}</td></tr>`).join("");
       $("preview-table-wrap").hidden = !matches.length;
       $("match-preview").className = `match-preview ${matches.length ? "is-ready" : "is-error"}`;
@@ -169,7 +179,7 @@
       const name = $("rule-name").value.trim(); if (!name) throw new Error("請填寫規則名稱。");
       const matchType = $("match-type").value; const sku = normalizedSku($("rule-sku").value); const productName = $("rule-product-name").value.trim(); const keywordValues = keywords();
       if (matchType === "sku" && (!sku || !productName)) throw new Error("請先查找ERP品號並帶入品名。");
-      if (matchType === "keyword" && state.keywordPreviewKey !== `${keywordValues.join("|")}|${$("keyword-mode").value}`) throw new Error("品名關鍵字或比對方式已變更，請重新查找並預覽。");
+      if (matchType !== "sku" && state.keywordPreviewKey !== keywordPreviewKey()) throw new Error("關鍵字、命中方式或比對方式已變更，請重新查找並預覽，至少命中一項再加入規則。");
       const storeScope = $("store-scope").value; const stores = storeScope === "selected" ? selectedStores() : []; if (storeScope === "selected" && !stores.length) throw new Error("指定門市至少要選擇一間。");
       const reasonType = $("reason-type").value; const reasonNote = $("reason-note").value.trim(); if (reasonType === "其他" && !reasonNote) throw new Error("設定原因選擇其他時，請填寫補充說明。");
       const common = { id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, enabled: $("rule-enabled").value === "enabled", matchType, sku, productName, keywords: keywordValues, keywordMode: $("keyword-mode").value, action: $("rule-action").value, storeScope, stores, ...scheduleValues(), priority: Number($("priority-level").value), reasonType, reasonNote };
@@ -190,12 +200,12 @@
 
   function renderRules() {
     const hardRows = state.exclusions.map((item, index) => ({ kind: "hard", index, enabled: item.enabled !== false, condition: `${item.sku}<span class="rule-kind">${escapeHtml(item.productName)}</span>`, action: "完全排除周調撥", stores: "全部門市", schedule: "長期生效", priority: "固定最高", reason: "ERP品號硬性排除" }));
-    const normalRows = state.rules.map((item, index) => ({ kind: "rule", index, item, enabled: item.enabled !== false, condition: item.matchType === "sku" ? `${escapeHtml(item.sku)}<span class="rule-kind">${escapeHtml(item.productName)}</span>` : `${escapeHtml((item.keywords || []).join("、"))}<span class="rule-kind">品名關鍵字・${item.keywordMode === "all" ? "全部符合" : "任一符合"}</span>`, action: { exclude: "完全排除周調撥", include_period: "只在生效期間納入", allow: "允許周調撥" }[item.action] || item.action, stores: item.storeScope === "selected" ? (item.stores || []).join("、") : "全部門市", schedule: scheduleLabel(item), priority: item.matchType === "sku" ? `品號・${item.priority}` : `關鍵字・${item.priority}`, reason: `${item.reasonType}${item.reasonNote ? `：${item.reasonNote}` : ""}` }));
+    const normalRows = state.rules.map((item, index) => ({ kind: "rule", index, item, enabled: item.enabled !== false, condition: item.matchType === "sku" ? `${escapeHtml(item.sku)}<span class="rule-kind">${escapeHtml(item.productName)}</span>` : `${escapeHtml((item.keywords || []).join("、"))}<span class="rule-kind">${item.matchType === "sku_keyword" ? "品號關鍵字" : "品名關鍵字"}・${item.keywordMode === "all" ? "全部符合" : "任一符合"}</span>`, action: { exclude: "完全排除周調撥", include_period: "只在生效期間納入", allow: "允許周調撥" }[item.action] || item.action, stores: item.storeScope === "selected" ? (item.stores || []).join("、") : "全部門市", schedule: scheduleLabel(item), priority: item.matchType === "sku" ? `品號・${item.priority}` : `關鍵字・${item.priority}`, reason: `${item.reasonType}${item.reasonNote ? `：${item.reasonNote}` : ""}` }));
     const rows = [...hardRows, ...normalRows];
     $("rule-rows").innerHTML = rows.map((row) => {
-      const previewButton = row.item?.matchType === "keyword" ? `<button class="table-action" type="button" data-preview-rule="${row.index}" aria-expanded="false">查看命中品號</button>` : "";
+      const previewButton = ["keyword", "sku_keyword"].includes(row.item?.matchType) ? `<button class="table-action" type="button" data-preview-rule="${row.index}" aria-expanded="false">查看命中品號</button>` : "";
       const main = `<tr><td>${row.enabled ? "啟用" : "暫停"}</td><td><strong>${row.condition}</strong></td><td>${escapeHtml(row.action)}</td><td>${escapeHtml(row.stores)}</td><td>${escapeHtml(row.schedule)}</td><td class="${row.kind === "hard" ? "hard-priority" : ""}">${escapeHtml(row.priority)}</td><td>${escapeHtml(row.reason)}</td><td><span class="table-actions">${previewButton}<button class="table-action" type="button" data-toggle-kind="${row.kind}" data-index="${row.index}">${row.enabled ? "暫停" : "啟用"}</button><button class="table-action danger" type="button" data-delete-kind="${row.kind}" data-index="${row.index}">刪除</button></span></td></tr>`;
-      return row.item?.matchType === "keyword" ? `${main}<tr class="saved-keyword-preview" data-preview-row="${row.index}" hidden><td colspan="8"><div data-preview-content>尚未載入命中品號。</div></td></tr>` : main;
+      return ["keyword", "sku_keyword"].includes(row.item?.matchType) ? `${main}<tr class="saved-keyword-preview" data-preview-row="${row.index}" hidden><td colspan="8"><div data-preview-content>尚未載入命中品號。</div></td></tr>` : main;
     }).join("");
     $("rule-empty").hidden = rows.length > 0; $("rule-count").textContent = `共${rows.length}筆；硬性排除${hardRows.length}筆`;
   }
@@ -209,8 +219,7 @@
     if (content.dataset.loaded === "true") return;
     content.textContent = "正在讀取最新商品主檔並比對…";
     try {
-      const values = (rule.keywords || []).map((value) => String(value).normalize("NFKC").toLowerCase()).filter(Boolean);
-      const matches = [...(await loadLatestProductMaster()).values()].filter((product) => { const name = String(product.name || "").normalize("NFKC").toLowerCase(); return rule.keywordMode === "all" ? values.every((value) => name.includes(value)) : values.some((value) => name.includes(value)); }).sort((left, right) => String(left.sku).localeCompare(String(right.sku)));
+      const matches = previewProducts(await loadLatestProductMaster(),rule);
       content.innerHTML = `<p><strong>最新版商品主檔目前命中 ${matches.length} 個ERP品號</strong>；正式產生批次時仍會依當時最新版主檔重新判斷。</p><div class="saved-keyword-preview-scroll"><table><thead><tr><th>ERP品號</th><th>品名</th></tr></thead><tbody>${matches.map((product) => `<tr><td><strong>${escapeHtml(product.sku)}</strong></td><td>${escapeHtml(product.name)}</td></tr>`).join("") || '<tr><td colspan="2">目前沒有命中品項。</td></tr>'}</tbody></table></div>`;
       content.dataset.loaded = "true";
     } catch (error) { content.textContent = `無法載入命中品號：${error.message}`; }

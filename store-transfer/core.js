@@ -60,12 +60,14 @@
     if (rule.storeScope === "selected" && !(rule.stores || []).includes(storeCode)) return false;
     const sku = String(product?.sku || "").normalize("NFKC").trim().toUpperCase();
     if (rule.matchType === "sku") return sku === String(rule.sku || "").normalize("NFKC").trim().toUpperCase();
-    const productName = normalizeName(product?.name || "").toLocaleLowerCase("zh-Hant");
+    if (!["keyword", "sku_keyword"].includes(rule.matchType)) return false;
+    const skuKeyword = rule.matchType === "sku_keyword";
+    const target = skuKeyword ? sku : normalizeName(product?.name || "").toLocaleLowerCase("zh-Hant");
     const keywords = (Array.isArray(rule.keywords) ? rule.keywords : String(rule.keywords || "").split(/[、,，|｜]/))
-      .map((keyword) => normalizeName(keyword).toLocaleLowerCase("zh-Hant"))
+      .map((keyword) => skuKeyword ? String(keyword || "").normalize("NFKC").trim().toUpperCase() : normalizeName(keyword).toLocaleLowerCase("zh-Hant"))
       .filter(Boolean);
     if (!keywords.length) return false;
-    return rule.keywordMode === "all" ? keywords.every((keyword) => productName.includes(keyword)) : keywords.some((keyword) => productName.includes(keyword));
+    return rule.keywordMode === "all" ? keywords.every((keyword) => target.includes(keyword)) : keywords.some((keyword) => target.includes(keyword));
   }
 
   function applicabilityRuleActive(rule, proposalDate) {
@@ -1488,5 +1490,5 @@
     return workbook;
   }
 
-  return { salesEvidence, STORE_ORDER, STORE_COMPANY, CONSUMABLES, startsWithCarryAwayMarker, isCustomTransferSku, isCombinationTransferSku, previousWorkingDay, nextWorkingDay, storeSchedule, allocateQuantity, combinedAllocationWeights, stockRule, storeDisplayException, projectedSellThroughDate, sStockProtection, generalHqStockProtection, parseMarketingWorkbook, buildSuggestions, buildErpWorkbook, buildComparisonReport, buildComparisonWorkbook, buildFormalWorkbook };
+  return { applicabilityRuleMatches, salesEvidence, STORE_ORDER, STORE_COMPANY, CONSUMABLES, startsWithCarryAwayMarker, isCustomTransferSku, isCombinationTransferSku, previousWorkingDay, nextWorkingDay, storeSchedule, allocateQuantity, combinedAllocationWeights, stockRule, storeDisplayException, projectedSellThroughDate, sStockProtection, generalHqStockProtection, parseMarketingWorkbook, buildSuggestions, buildErpWorkbook, buildComparisonReport, buildComparisonWorkbook, buildFormalWorkbook };
 });

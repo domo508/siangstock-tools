@@ -8,8 +8,8 @@
   <title>周調撥適用／排除規則｜翔仔居家</title>
   <link rel="stylesheet" href="../../site.css">
   <link rel="stylesheet" href="../../cost-analysis/style.css">
-  <link rel="stylesheet" href="../style.css?v=20261013-store-transfer-r11">
-  <link rel="stylesheet" href="style.css?v=20261102-company-guidance-r1">
+  <link rel="stylesheet" href="../style.css?v=20261130-sku-keyword-r1">
+  <link rel="stylesheet" href="style.css?v=20261130-sku-keyword-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -22,18 +22,18 @@
     <div id="page-status" class="result-alert" role="status">正在載入公司共用規則…</div>
 
     <section class="panel priority-guide" aria-labelledby="priority-title">
-      <div><p class="eyebrow">固定防呆</p><h2 id="priority-title">ERP品號硬性排除永遠最優先</h2><p>完整品號＋完全排除＋全部門市＋長期生效，會自動列為最高優先，不能被品名關鍵字或季節規則覆蓋。</p></div>
-      <ol><li><strong>最高</strong> ERP品號硬性排除</li><li><strong>其次</strong> ERP品號條件規則</li><li><strong>最後</strong> 品名關鍵字規則</li></ol>
+      <div><p class="eyebrow">固定防呆</p><h2 id="priority-title">ERP品號硬性排除永遠最優先</h2><p>完整品號＋完全排除＋全部門市＋長期生效，會自動列為最高優先，不能被品名／品號關鍵字或季節規則覆蓋。</p></div>
+      <ol><li><strong>最高</strong> ERP品號硬性排除</li><li><strong>其次</strong> ERP品號條件規則</li><li><strong>最後</strong> 品名／品號關鍵字規則</li></ol>
     </section>
 
     <section class="panel" aria-labelledby="new-rule-title">
-      <div class="section-heading compact"><div><p class="eyebrow">新增規則</p><h2 id="new-rule-title">先查商品，再確認套用範圍</h2><p>所有選項都以選單或核取方塊控制；品名關鍵字需先預覽命中商品。</p></div><button id="reset-form" class="secondary-button" type="button">清除重填</button></div>
+      <div class="section-heading compact"><div><p class="eyebrow">新增規則</p><h2 id="new-rule-title">先查商品，再確認套用範圍</h2><p>所有選項都以選單或核取方塊控制；品名／品號關鍵字需先預覽命中商品。</p></div><button id="reset-form" class="secondary-button" type="button">清除重填</button></div>
       <div class="rule-form-grid scope-rule-grid">
         <label>規則名稱＊<input id="rule-name" type="text" maxlength="100" placeholder="例如：法蘭絨冬季適用"></label>
-        <label>命中方式＊<select id="match-type"><option value="sku">ERP品號（精準）</option><option value="keyword">品名關鍵字</option></select></label>
+        <label>命中方式＊<select id="match-type"><option value="sku">ERP品號（精準）</option><option value="keyword">品名關鍵字</option><option value="sku_keyword">品號關鍵字</option></select></label>
 
         <div id="sku-fields" class="field-group full-row"><label>ERP品號＊<span class="inline-control"><input id="rule-sku" type="text" maxlength="80" autocomplete="off" placeholder="例如 XB41002-1"><button id="lookup-sku" class="secondary-button" type="button">查找並帶入品名</button></span></label><label>商品品名（自動帶入）<input id="rule-product-name" type="text" readonly></label></div>
-        <div id="keyword-fields" class="field-group full-row" hidden><label>品名關鍵字＊<span class="inline-control"><input id="rule-keywords" type="text" maxlength="300" placeholder="例如 法蘭絨，或 出清,特賣"><button id="preview-keywords" class="secondary-button" type="button">查找並預覽</button></span><small>多個關鍵字可用逗號分隔。</small></label><label>關鍵字比對方式<select id="keyword-mode"><option value="any">任一關鍵字符合</option><option value="all">全部關鍵字皆符合</option></select></label></div>
+        <div id="keyword-fields" class="field-group full-row" hidden><label><span id="keyword-input-label">品名關鍵字＊</span><span class="inline-control"><input id="rule-keywords" type="text" maxlength="300" placeholder="例如 法蘭絨，或 出清,特賣"><button id="preview-keywords" class="secondary-button" type="button">查找並預覽</button></span><small id="keyword-input-help">多個關鍵字可用逗號分隔。</small></label><label>關鍵字比對方式<select id="keyword-mode"><option value="any">任一關鍵字符合</option><option value="all">全部關鍵字皆符合</option></select></label></div>
 
         <label>規則動作＊<select id="rule-action"><option value="exclude">完全排除周調撥</option><option value="include_period">只在生效期間納入</option><option value="allow">允許周調撥</option></select></label>
         <label>適用門市＊<select id="store-scope"><option value="all">全部門市</option><option value="selected">指定門市</option></select></label>
@@ -50,7 +50,7 @@
         <label>啟用狀態<select id="rule-enabled"><option value="enabled">啟用</option><option value="disabled">暫停</option></select></label>
       </div>
 
-      <div id="match-preview" class="match-preview" role="status" aria-live="polite"><strong>尚未查找商品</strong><span>輸入ERP品號或品名關鍵字後，先確認命中內容。</span></div>
+      <div id="match-preview" class="match-preview" role="status" aria-live="polite"><strong>尚未查找商品</strong><span>輸入ERP品號、品號關鍵字或品名關鍵字後，先確認命中內容。</span></div>
       <div id="preview-table-wrap" class="result-table-wrap preview-table-wrap" hidden><table class="transfer-table compact-table"><thead><tr><th>ERP品號</th><th>商品品名（主檔）</th></tr></thead><tbody id="preview-rows"></tbody></table></div>
       <div class="action-row"><button id="add-rule" class="primary-button" type="button">加入待儲存規則</button><p id="form-status" class="status-line" role="status"></p></div>
     </section>
@@ -62,13 +62,14 @@
     </section>
 
     <section class="panel save-panel"><label class="wide-field">本次修改原因＊<input id="change-reason" type="text" maxlength="500" placeholder="例如：新增法蘭絨冬季適用規則"></label><button id="save-rules" class="primary-button" type="button" disabled>儲存周調撥規則</button><p id="save-status" class="main-status">尚未修改。</p></section>
-    <footer><p>儲存後從下一次重新產生周調撥開始生效；既有批次保留原規則快照。</p><p><a href="../">返回周調撥工具</a>　·　<a href="../../procurement-planning/rules-admin/?from=store-transfer#store-inventory">展示／最低庫存通用規則</a></p></footer>
+    <footer><p>品號關鍵字會比對品號任意位置，不分英文大小寫；多個關鍵字可選任一或全部符合。先預覽，再加入待儲存規則，最後填寫修改原因並儲存。這是動態條件，日後符合的新貨號也會於新計算時一併判斷；既有批次不變。</p><p>儲存後從下一次重新產生周調撥開始生效；既有批次保留原規則快照。</p><p><a href="../">返回周調撥工具</a>　·　<a href="../../procurement-planning/rules-admin/?from=store-transfer#store-inventory">展示／最低庫存通用規則</a></p></footer>
   </main>
   <script src="../../inventory/assets/xlsx.full.min.js"></script>
   <script src="../../procurement-planning/core.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="app.js?v=20261102-company-guidance-r1"></script>
+  <script src="../core.js?v=20261130-sku-keyword-r1"></script>
+  <script src="app.js?v=20261130-sku-keyword-r1"></script>
 </body>
 </html>
