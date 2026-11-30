@@ -139,6 +139,7 @@
         mainCategory: ["主類別"],
         style1: ["1級款式"],
         style2: ["2級款式"],
+        series: ["系列"],
         styleCategory: ["款式類別"],
         styleCategory2: ["款式類別2"],
         season: ["季節"],
@@ -697,6 +698,7 @@
         mainCategory: String(valueAt(row, selected.mapping, "mainCategory") || "").trim(),
         style1: String(valueAt(row, selected.mapping, "style1") || "").trim(),
         style2: String(valueAt(row, selected.mapping, "style2") || "").trim(),
+        series: String(valueAt(row, selected.mapping, "series") || "").trim(),
         styleCategory: String(valueAt(row, selected.mapping, "styleCategory") || "").trim(),
         styleCategory2: String(valueAt(row, selected.mapping, "styleCategory2") || "").trim(),
         season: String(valueAt(row, selected.mapping, "season") || "").trim(),
@@ -2045,6 +2047,65 @@
     return 1;
   }
 
+
+  // Opt-in hierarchy rules never reinterpret the legacy category/size matcher.
+  function unitKey(value) { return String(value ?? "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF]/g, "").trim().replace(/\s+/g, " "); }
+  function purchaseUnitProduct(record = {}) {
+    const name = unitKey(record.name);
+    let category = unitKey(record.mainCategory);
+    const supplier = unitKey(record.supplier);
+    const corrected = supplier === "上林" && normalizeSku(record.sku) === "N31011";
+    if (corrected) category = "毛巾";
+    // Only confirmed towel series have name aliases. Longest matches first.
+    const towelSeries = ["經典加厚埃及棉", "快乾精紡紗", "FINESPUN精紡紗", "FINESPUN水立方", "Egyptian埃及棉", "有機棉", "刺繡毛巾"];
+    let series = category === "毛巾" ? towelSeries.find(part => name.toLowerCase().includes(part.toLowerCase())) || "" : "";
+    const declared = unitKey(record.series);
+    if (!series && declared && !["翔仔寢具", "聯名系列", "印度系列"].includes(declared)) series = declared;
+    if (!series && category !== "毛巾") series = unitKey(record.styleCategory || record.style1);
+    let size = unitKey(record.size || record.sizeGroup);
+    if (/^(均碼|無尺寸|全部規格)$/.test(size)) size = "";
+    const cleanName = name.replace(/\[[^\]]*\]|【[^】]*】/g, "");
+    const dimension = cleanName.match(/(\d+(?:\.\d+)?)\s*[x×＊*]\s*(\d+(?:\.\d+)?)(?:\s*(cm|公分|尺))?/i);
+    const dimensionText = dimension ? Number(dimension[1]) + "×" + Number(dimension[2]) + (dimension[3] || "") : "";
+    const pack = cleanName.match(/(\d+)\s*入(?:組)?/);
+    const packText = pack ? Number(pack[1]) + "入組" : "";
+    if (category === "毛巾") {
+      const type = ["加大毛巾", "運動毛巾", "小毛巾", "浴巾", "方巾", "毛巾"].find(part => cleanName.includes(part)) || "";
+      size = [type, dimensionText, packText].filter(Boolean).join("／");
+    } else if (!size) {
+      const feet = cleanName.match(/\d+(?:\.\d+)?\s*尺/);
+      const volume = cleanName.match(/\d+(?:\.\d+)?\s*(?:ml|mL|公升|毫升|cm|公分|g|公斤)/);
+      const letter = cleanName.match(/(?:^|[^a-z])((?:X{0,3}[SL]|M))\s*(?:號|碼)/i);
+      size = [dimensionText || (feet && feet[0]) || (volume && volume[0]) || (letter && letter[1].toUpperCase() + "號") || "", packText].filter(Boolean).join("／");
+    } else if (packText) size += "／" + packText;
+    const weight = cleanName.match(/\d+(?:\.\d+)?\s*(?:kg|公斤|g|公克)/i);
+    if (weight && !size.includes(weight[0])) size = [size, weight[0]].filter(Boolean).join("／");
+    size = size.replace(/(\d)\s*[x×＊*]\s*(?=\d)/gi, "$1×");
+    return { sku: normalizeSku(record.sku), supplier, category, series, size: unitKey(size), corrected, name };
+  }
+  function hierarchyUnitMatches(rule, record) {
+    if (rule.conditionMode !== "hierarchy-v1") return false;
+    const item = purchaseUnitProduct(record);
+    if (unitKey(rule.productCategory) !== item.category || !item.category) return false;
+    if (rule.seriesOption && unitKey(rule.seriesOption) !== item.series) return false;
+    if (rule.sizeOption !== "全部規格" && unitKey(rule.sizeOption) !== item.size) return false;
+    const skus = unitKey(rule.exactSkus).split(/[|｜、,，\s]+/).filter(Boolean).map(normalizeSku);
+    return !skus.length || skus.includes(item.sku);
+  }
+  function hierarchyUnitPriority(rule) {
+    return (unitKey(rule.exactSkus) ? 1000 : 0) + (unitKey(rule.seriesOption) ? 100 : 0) + (rule.sizeOption !== "全部規格" ? 10 : 0);
+  }
+  function purchaseUnitSupplierMatches(supplier, ruleSupplier, supplierRules = []) {
+    const key = unitKey(supplier);
+    const target = supplierRules.find(item => unitKey(item.name) === unitKey(ruleSupplier));
+    return [ruleSupplier, ...(target?.aliases || [])].some(value => unitKey(value) === key);
+  }
+  function previewPurchaseUnitRule(rule, records, supplierRules = []) {
+    return records.filter(record => purchaseUnitSupplierMatches(record.supplier, rule.supplier, supplierRules))
+      .filter(record => rule.conditionMode === "hierarchy-v1" ? hierarchyUnitMatches(rule, record) : structuredPurchaseUnitRuleMatches(normalizedPurchaseUnitRule(rule), record, record.name))
+      .map(purchaseUnitProduct);
+  }
+
   const PURCHASE_UNIT_CATEGORY_OPTIONS = ["床包", "薄被套", "兩用被套", "枕套", "抱枕套", "枕頭／枕芯", "其它配件", "其它品項"];
   function inferPurchaseUnitCategory(masterRecord, fallbackName = "") {
     const text = normalizeText([masterRecord?.mainCategory, masterRecord?.style1, masterRecord?.style2, masterRecord?.name, fallbackName].filter(Boolean).join(" "));
@@ -2075,6 +2136,7 @@
 
   function normalizedPurchaseUnitRule(rule) {
     if (!rule || typeof rule !== "object") return null;
+    if (rule.conditionMode === "hierarchy-v1") return { ...rule };
     if (rule.conditionMode === "structured" && PURCHASE_UNIT_CATEGORY_OPTIONS.includes(String(rule.productCategory || ""))) {
       return { ...rule, productCategory: String(rule.productCategory), sizeOption: String(rule.sizeOption || "全部規格") };
     }
@@ -2099,6 +2161,7 @@
   }
 
   function structuredPurchaseUnitRuleMatches(rule, masterRecord, fallbackName = "") {
+    if (rule.conditionMode === "hierarchy-v1") return hierarchyUnitMatches(rule, masterRecord);
     if (rule.legacyMatchText) {
       const productText = normalizeText([masterRecord?.name, masterRecord?.size, masterRecord?.sizeGroup, fallbackName].filter(Boolean).join(" "));
       return rule.legacyMatchText.split("|").map(normalizeText).filter(Boolean).every((part) => productText.includes(part));
@@ -2115,8 +2178,13 @@
     const candidates = suppliedRules.map((raw, index) => ({ raw, rule: normalizedPurchaseUnitRule(raw), index })).filter(({ raw, rule }) => {
       const ruleSupplier = normalizeText(raw?.supplier);
       return rule && raw?.enabled !== false && ruleSupplier && supplierText
-        && (supplierText === ruleSupplier || supplierText.includes(ruleSupplier) || ruleSupplier.includes(supplierText));
+        && (rule.conditionMode === "hierarchy-v1" ? [ruleSupplier, ...(Array.isArray(raw.supplierAliases) ? raw.supplierAliases.map(normalizeText) : [])].includes(supplierText) : (supplierText === ruleSupplier || supplierText.includes(ruleSupplier) || ruleSupplier.includes(supplierText)));
     }).filter(({ rule }) => structuredPurchaseUnitRuleMatches(rule, masterRecord, fallbackName));
+    const layered = candidates.filter(item => item.rule.conditionMode === "hierarchy-v1").sort((a, b) => hierarchyUnitPriority(b.rule) - hierarchyUnitPriority(a.rule));
+    if (layered.length) {
+      if (layered[1] && hierarchyUnitPriority(layered[0].rule) === hierarchyUnitPriority(layered[1].rule)) throw new Error("採購單位規則衝突：" + supplier + "／" + (masterRecord?.sku || fallbackName) + "，請先修正同優先層規則。");
+      return layered[0].raw;
+    }
     candidates.sort((left, right) => {
       const categoryScore = (item) => item.rule.productCategory === "其它品項" && !item.rule.legacyMatchText ? 0 : 100;
       const sizeScore = (item) => item.rule.sizeOption === "全部規格" ? 0 : 10;
@@ -2187,6 +2255,7 @@
         mainCategory: String(masterRecord.mainCategory || "").trim(),
         style1: String(masterRecord.style1 || "").trim(),
         style2: String(masterRecord.style2 || "").trim(),
+        series: String(masterRecord.series || "").trim(),
         styleCategory: String(masterRecord.styleCategory || "").trim(),
         styleCategory2: String(masterRecord.styleCategory2 || "").trim(),
         productStatus: String(masterRecord.productStatus || "").trim(),
@@ -3818,6 +3887,7 @@
         mainCategory: row.masterRecord?.mainCategory || "",
         style1: row.masterRecord?.style1 || "",
         style2: row.masterRecord?.style2 || "",
+        series: row.masterRecord?.series || "",
         styleCategory: row.masterRecord?.styleCategory || "",
         styleCategory2: row.masterRecord?.styleCategory2 || "",
         recent6Qty: row.demand.recent6Qty,
@@ -5977,6 +6047,11 @@
     roundByPack,
     puyoumaPackSize,
     purchaseUnitFromRules,
+    purchaseUnitProduct,
+    hierarchyUnitMatches,
+    hierarchyUnitPriority,
+    purchaseUnitSupplierMatches,
+    previewPurchaseUnitRule,
     resolvePurchaseUnitRule,
     buildManualAdditionCatalog,
     findSupplierRule,

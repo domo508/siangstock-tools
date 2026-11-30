@@ -428,7 +428,24 @@ function validateProcurementRules(value: unknown): Record<string, unknown> {
     if (!String(unit.supplier || "").trim() || !String(unit.ruleName || "").trim()) throw new RequestValidationError("採購單位的供應商與規則名稱不可空白。");
     if (!supplierNames.has(String(unit.supplier || "").trim())) throw new RequestValidationError("採購單位只能選擇已建立的供應商。");
     if (unit.quantity !== null && unit.quantity !== "" && (!Number.isInteger(Number(unit.quantity)) || Number(unit.quantity) < 1 || Number(unit.quantity) > 10000)) throw new RequestValidationError("箱入／採購單位須留白或填1至10000的整數。");
-    if (unit.conditionMode != null) {
+    if (unit.conditionMode === "hierarchy-v1") {
+      const supplier = (rules.suppliers as Record<string, unknown>[]).find(item => item.name === unit.supplier);
+      unit.supplierAliases = Array.isArray(supplier?.aliases) ? supplier.aliases.map(String) : [];
+      const text = (value: unknown) => String(value ?? "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF]/g, "").trim().replace(/\s+/g, " ");
+      for (const key of ["productCategory", "seriesOption", "sizeOption", "exactSkus"]) {
+        if (typeof unit[key] !== "string" || text(unit[key]).length > (key === "exactSkus" ? 500 : 100)) throw new RequestValidationError("分層採購規則欄位格式錯誤或過長。");
+        unit[key] = text(unit[key]);
+      }
+      if (!unit.productCategory || !unit.sizeOption || unit.productCategory === "待確認") throw new RequestValidationError("請選擇有效主檔品類及規格。");
+      if (unit.exactSkus && String(unit.exactSkus).split(/[|｜、,，\s]+/).filter(Boolean).some(sku => !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(sku))) throw new RequestValidationError("採購單位ERP品號格式錯誤。");
+      if (unit.enabled !== false) {
+        if (!Number.isInteger(Number(unit.quantity)) || Number(unit.quantity) < 1) throw new RequestValidationError("已啟用的採購單位規則必須填寫正整數數量。");
+        const skus = [...new Set(String(unit.exactSkus).toUpperCase().split(/[|｜、,，\s]+/).filter(Boolean))].sort();
+        const key = JSON.stringify([String(unit.supplier).trim(), unit.productCategory, unit.seriesOption, unit.sizeOption, skus]);
+        if (enabledPurchaseUnitKeys.has(key)) throw new RequestValidationError("分層採購單位規則重複，請保留一條。");
+        enabledPurchaseUnitKeys.add(key);
+      }
+    } else if (unit.conditionMode != null) {
       if (unit.conditionMode !== "structured") throw new RequestValidationError("採購單位的判斷模式錯誤。");
       const productCategory = String(unit.productCategory || "").trim();
       const sizeOption = String(unit.sizeOption || "").trim();
@@ -441,6 +458,14 @@ function validateProcurementRules(value: unknown): Record<string, unknown> {
         enabledPurchaseUnitKeys.add(key);
       }
     }
+  }
+  const layeredUnits = (rules.purchaseUnits as Record<string, unknown>[]).filter(unit => unit.conditionMode === "hierarchy-v1" && unit.enabled !== false);
+  for (let i = 0; i < layeredUnits.length; i++) for (let j = i + 1; j < layeredUnits.length; j++) {
+    const a = layeredUnits[i], b = layeredUnits[j];
+    if (["supplier", "productCategory", "seriesOption", "sizeOption"].some(key => a[key] !== b[key])) continue;
+    const skus = (unit: Record<string, unknown>) => String(unit.exactSkus).toUpperCase().split(/[|｜、,，\s]+/).filter(Boolean);
+    const left = skus(a), right = skus(b);
+    if (left.length && right.length && left.some(sku => right.includes(sku))) throw new RequestValidationError("指定品號採購規則重疊，請先修正同優先層條件。");
   }
   const encoded = JSON.stringify(rules);
   if (new TextEncoder().encode(encoded).byteLength > 60000) throw new RequestValidationError("採購規則超過60 KB上限。", 413);
@@ -474,6 +499,7 @@ async function procurementRules(request: Request, env: ProcurementEnv): Promise<
 async function saveProcurementRules(request: Request, env: ProcurementEnv): Promise<Response> {
   requireSameOrigin(request, env);
   const { email } = await verifyApprover(request, env);
+  if (request.headers.get("X-Procurement-Rules-Version") !== "20261130-sku-keyword-r1") throw new RequestValidationError("採購規則管理已有新版，請重新載入最新版。", 409);
   const input = await body(request);
   const expectedVersion = Number(input.expectedVersion);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new RequestValidationError("規則版本格式錯誤。");

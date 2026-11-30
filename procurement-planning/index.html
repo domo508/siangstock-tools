@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://openidconnect.googleapis.com https://www.googleapis.com https://sheets.googleapis.com https://gmail.googleapis.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
   <title>庫存採購規劃｜翔仔居家</title>
   <link rel="stylesheet" href="../cost-analysis/style.css?v=20260828-procurement-r1">
-  <link rel="stylesheet" href="style.css?v=20261127-procurement-low-stock-inclusive-r1">
+  <link rel="stylesheet" href="style.css?v=20261130-procurement-sku-keyword-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -39,7 +39,7 @@
 
     <nav class="breadcrumb" aria-label="頁面導覽">
       <ol><li><a href="/">公司工具首頁</a></li><li aria-current="page">庫存採購規劃</li></ol>
-      <div><a class="back-link" href="rules-admin/">規則管理</a>　<a class="back-link" href="manual.html">操作手冊</a>　<a class="back-link" href="/">← 返回公司工具首頁</a></div>
+      <div><a class="back-link" href="rules-admin/?deploy=20261130-sku-keyword-r1">規則管理</a>　<a class="back-link" href="manual.html">操作手冊</a>　<a class="back-link" href="/">← 返回公司工具首頁</a></div>
     </nav>
 
     <section class="hero" aria-labelledby="page-title">
@@ -454,7 +454,7 @@
       <div class="supplier-filter" aria-labelledby="supplier-filter-title">
         <div class="supplier-filter-heading">
           <div><h3 id="supplier-filter-title">本次畫面查看範圍</h3><p>這裡只篩選畫面預覽；實際要合併下載哪些供應商，請在下方「分批審核與開單」複選。</p></div>
-          <div class="supplier-filter-actions"><a class="secondary-button supplier-manage-button" href="rules-admin/#supplier-display">管理顯示供應商</a><button id="select-all-suppliers" class="secondary-button" type="button">勾選有建議</button><button id="clear-suppliers" class="secondary-button" type="button">清除</button></div>
+          <div class="supplier-filter-actions"><a class="secondary-button supplier-manage-button" href="rules-admin/?deploy=20261130-sku-keyword-r1#supplier-display">管理顯示供應商</a><button id="select-all-suppliers" class="secondary-button" type="button">勾選有建議</button><button id="clear-suppliers" class="secondary-button" type="button">清除</button></div>
         </div>
         <div class="supplier-group-block" aria-labelledby="primary-suppliers-title">
           <h4 id="primary-suppliers-title">主要供應商</h4>
@@ -608,7 +608,7 @@
     </section>
 
     <section class="panel rules-panel" aria-labelledby="rules-title">
-      <div class="section-heading compact"><div><p class="eyebrow">規則總覽</p><h2 id="rules-title">內建防呆與可管理規則</h2></div><a class="secondary-button button-link" href="rules-admin/">開啟規則管理</a></div>
+      <div class="section-heading compact"><div><p class="eyebrow">規則總覽</p><h2 id="rules-title">內建防呆與可管理規則</h2></div><a class="secondary-button button-link" href="rules-admin/?deploy=20261130-sku-keyword-r1">開啟規則管理</a></div>
       <div class="rule-grid">
         <article><strong>寄倉不扣淨需求</strong><p>寄倉是外部供貨池，不是公司帳上已購入庫存。</p></article>
         <article><strong>採購狀態分開判讀</strong><p>新單不占用；主管審核與未結案部分到貨只扣未交量；實際收貨成本依收貨單開單日計入月份。</p></article>
@@ -661,23 +661,23 @@
   <script src="xlsx-style-runtime.js?v=20260930-month-end-r1"></script>
   <script src="../inventory/assets/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="core.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="core.js?v=20261130-procurement-sku-keyword-r1"></script>
   <script src="seasonal-model.js?v=20260918-seasonal-spring-r1"></script>
-  <script src="master-source-guard.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="google-sources.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="master-source-guard.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="google-sources.js?v=20261130-procurement-sku-keyword-r1"></script>
   <script src="../store-transfer/core.js?v=20261027-activity-transfer-r6"></script>
   <script src="../store-transfer/activity.js?v=20261130-sku-keyword-r1"></script>
-  <script src="activity-planning.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="shortage-batch.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="activity-period.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="activity-registry.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="activity-planning.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="shortage-batch.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="activity-period.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="activity-registry.js?v=20261130-procurement-sku-keyword-r1"></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="guidance.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="puyouma-order.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
-  <script src="puyouma-order-ui.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="guidance.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="puyouma-order.js?v=20261130-procurement-sku-keyword-r1"></script>
+  <script src="puyouma-order-ui.js?v=20261130-procurement-sku-keyword-r1"></script>
   <script src="../store-transfer/core.js?v=20261130-sku-keyword-r1"></script>
   <script src="../store-transfer/new-products-core.js?v=20261116-new-product-allocation-r3"></script>
-  <script src="app.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="app.js?v=20261130-procurement-sku-keyword-r1"></script>
 </body>
 </html>

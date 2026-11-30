@@ -2675,7 +2675,7 @@ describe("採購規劃前台與入口", () => {
     expect(toolHtml.indexOf('id="source-title"')).toBeLessThan(toolHtml.indexOf('id="workflow-title"'));
     expect(toolHtml).toContain('id="budget-details"');
     expect(toolHtml).toContain('id="supplier-filter-list"');
-    expect(toolHtml).toContain('href="rules-admin/#supplier-display"');
+    expect(toolHtml).toContain('rules-admin/?deploy=20261130-sku-keyword-r1#supplier-display');
     expect(toolHtml).toContain("管理顯示供應商");
     expect(toolHtml).toContain("勾選後下載本批報表");
     expect(toolHtml).toContain("分批審核與開單");
@@ -2878,11 +2878,11 @@ describe("採購規劃前台與入口", () => {
     expect(rulesAdminHtml).toContain('id="spring-festival-extra-days"');
     expect(rulesAdminHtml).toContain("新規則不固定加53天");
     expect(rulesAdminHtml).toContain('id="spring-festival-last-arrival"');
-    expect(rulesAdminHtml).toContain("供應商＋品類＋尺寸");
+    expect(rulesAdminHtml).toContain("系列／款式及規格");
     expect(rulesAdminHtml).not.toContain("品名比對（以 | 分隔且皆須命中）");
     expect(rulesAdminApp).toContain("featuredSuppliers");
     expect(rulesAdminApp).toContain("springFestival");
-    expect(rulesAdminApp).toContain("UNIT_CATEGORIES");
+    expect(rulesAdminApp).toContain("scopedUnitProducts");
     expect(rulesAdminApp).toContain("sizeOption");
     const supplierMigration = readFileSync("worker/migrations/0009_restore_supplier_review_periods.sql", "utf8");
     expect(supplierMigration).toContain("featuredSuppliers");
@@ -3109,4 +3109,23 @@ it('最新力榮零庫存遵守S品保護，新分析不回寫既有結果',()=>
  after.meta={consignmentSources:{lirong:{header:latest.currentHeader,date:latest.currentStockDate}}};
  const w=core.buildRecommendationWorkbook(after,XLSX,{selectedSuppliers:['力榮']});
  expect(XLSX.utils.sheet_to_json(w.Sheets['01_採購摘要'],{header:1})).toContainEqual(['力榮採用庫存欄','0828總庫存','2026-08-28']);
+});
+
+it('分層採購倍數沿新計算至真實XLSX回匯與ERP；既有核准快照不重算',()=>{
+  const master=makeMaster();Object.assign(master.bySku.get('A1'),{supplier:'上林',mainCategory:'毛巾',name:'快乾精紡紗–加大毛巾 50×90',size:'均碼'});
+  const unit={supplier:'上林',conditionMode:'hierarchy-v1',productCategory:'毛巾',seriesOption:'快乾精紡紗',sizeOption:'全部規格',exactSkus:'',ruleName:'合成倍數12',quantity:12,enabled:true};
+  const analysis=core.buildProcurementRecommendations({master,inventory:makeInventory(),pendingReports:[makePending()],salesReports:[makeSales()],model:makeForecastModel(),blacklist:[],asOfDate:'2026-08-28',checkpoint:'month-mid',purchaseUnitRules:[unit]});
+  const row=analysis.rows.find(r=>r.sku==='A1');expect(row.packSize).toBe(12);expect(row.suggestedPurchaseQty).toBeGreaterThan(0);
+  const snapshot=JSON.stringify(analysis);
+  const wb=core.buildRecommendationWorkbook(analysis,XLSX,{selectedSuppliers:['上林']});
+  const rt=wb=>XLSX.read(XLSX.write(wb,{type:'array',bookType:'xlsx'}),{type:'array',cellDates:true,cellStyles:true,nodim:true});
+  const review=core.reviewReturnedWorkbook(rt(wb),XLSX,{baselineBySku:new Map([[row.sku,row]]),allowedSkuSet:new Set([row.sku])});
+  expect(review.errors).toHaveLength(0);expect(review.rows[0].finalQty).toBe(row.suggestedPurchaseQty);
+  const erp=rt(core.buildErpPurchaseWorkbook(review,XLSX,{approved:true}));const data=XLSX.utils.sheet_to_json(erp.Sheets['通用貨品數量']);expect(data.reduce((n,r)=>n+Number(r['數量']),0)).toBe(row.suggestedPurchaseQty);expect(data.reduce((n,r)=>n+Number(r['數量'])*Number(r['價格']),0)).toBe(row.suggestedPurchaseQty*row.unitCost);
+  // A later rules edit has no effect on saved analysis/review/ERP serialization.
+  unit.quantity=36;expect(JSON.stringify(analysis)).toBe(snapshot);expect(review.rows[0].finalQty).toBe(row.suggestedPurchaseQty);
+  const second=core.reviewSecondApprovalWorkbook(rt(core.buildSecondReviewWorkbook(review,XLSX)),XLSX,{baselineBySku:new Map(review.rows.map(r=>[r.sku,r]))});expect(second.errors).toHaveLength(0);expect(second.rows[0].finalQty).toBe(row.suggestedPurchaseQty);
+  const table=XLSX.utils.sheet_to_json(wb.Sheets['03C_上林採購'],{header:1,defval:''});const h=table[0];table[1][h.indexOf('人工確認採購量')]=row.suggestedPurchaseQty+12;table[1][h.indexOf('人工調整原因類別')]='需求增加，人工提高數量';wb.Sheets['03C_上林採購']=XLSX.utils.aoa_to_sheet(table);const adjusted=core.reviewReturnedWorkbook(rt(wb),XLSX,{baselineBySku:new Map([[row.sku,row]]),allowedSkuSet:new Set([row.sku])});expect(adjusted.errors).toHaveLength(0);expect(adjusted.rows[0].finalQty).toBe(row.suggestedPurchaseQty+12);const adjustedErp=rt(core.buildErpPurchaseWorkbook(adjusted,XLSX,{approved:true}));expect(XLSX.utils.sheet_to_json(adjustedErp.Sheets['通用貨品數量'])[0]['數量']).toBe(row.suggestedPurchaseQty+12);
+  table[1][h.indexOf('人工確認採購量')]=0;table[1][h.indexOf('人工調整原因類別')]='本次不採購';wb.Sheets['03C_上林採購']=XLSX.utils.aoa_to_sheet(table);
+  const cancelled=core.reviewReturnedWorkbook(rt(wb),XLSX,{baselineBySku:new Map([[row.sku,row]]),allowedSkuSet:new Set([row.sku])});expect(cancelled.errors).toHaveLength(0);expect(cancelled.rows[0].finalQty).toBe(0);expect(()=>core.buildErpPurchaseWorkbook(cancelled,XLSX,{approved:true})).toThrow('沒有核准數量');
 });
