@@ -55,18 +55,18 @@
     const get=id=>doc.getElementById('decision-'+id), status=get('status');
     let snapshot=null,index=[],busy=false,epoch=0,matches=[],shown=0;
     const text=(tag,value,className)=>{const e=doc.createElement(tag);e.textContent=value;if(className)e.className=className;return e;};
-    function say(message,error=false){status.textContent=message;status.className='main-status'+(error?' error':'');}
+    function say(message,error=false){status.textContent=message;status.className='decision-status'+(error?' error':'');}
     function setBusy(value){busy=value;for(const id of ['load','search','more'])get(id).disabled=value;}
     function provenance(){
       const a=snapshot.analysis,meta=a.meta||{},master=meta.masterSource||{},hash=master.sha256||meta.sourceHashes?.master||'',rv=a.appliedRules?.version;
       const id=snapshot.parentBatchId||snapshot.id||'未保存';
-      get('source-info').textContent=`${get('source').value==='latest'?'最新公司共用母批次':'目前批次'}：${id}；資料截止：${a.asOfDate||'未保存'}；庫存截止：${snapshot.controls?.inventoryDate||'未保存'}。這是原計算快照，非即時庫存。`;
+      get('source-info').textContent=`${get('source').value==='latest'?'最新公司共用母批次':'目前批次'}｜資料截至 ${a.asOfDate||'未保存'}｜庫存截至 ${snapshot.controls?.inventoryDate||'未保存'}`;
       const created=String(id).match(/^PLAN-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-/);
       const date=created?`${created[1]}-${created[2]}-${created[3]}T${created[4]}:${created[5]}:${created[6]}Z`:snapshot.createdAt;
       const dateLabel=date?new Date(date).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'未保存';
       const currentVersion=getRulesVersion(),currentHash=getMasterHash();
       const changed=(rv!=null&&currentVersion!=null&&Number(rv)!==Number(currentVersion))||(hash&&currentHash&&hash!==currentHash);
-      get('provenance').textContent=`母批次建立（台北）：${dateLabel}；主檔：${master.name||'未保存檔名'}；來源更新：${master.modifiedTime||'未保存'}；SHA-256：${hash||'未保存'}；原計算規則版本：${rv??'未保存'}。${changed?'目前已載入的主檔或規則版本不同，本批次尚未套用更新；需另行重新產生建議。':'查詢只沿用原批次；未在此重新讀取Google主檔或即時ERP，也不會套用後來的設定。'}`;
+      get('provenance').textContent=`母批次編號：${id}；母批次建立（台北）：${dateLabel}；主檔：${master.name||'未保存檔名'}；來源更新：${master.modifiedTime||'未保存'}；SHA-256：${hash||'未保存'}；原計算規則版本：${rv??'未保存'}。${changed?'目前已載入的主檔或規則版本不同，本批次尚未套用更新；需另行重新產生建議。':'查詢只沿用原批次；未在此重新讀取Google主檔或即時ERP，也不會套用後來的設定。'}`;
     }
     function renderMore(){
       const fragment=doc.createDocumentFragment();

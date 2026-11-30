@@ -326,8 +326,12 @@
 /homepage/20261130-*-entry-r1.*
   Cache-Control: public, max-age=31536000, immutable
 
-/homepage/20261130-decision-query-entry-r2.js
+/homepage/20261130-decision-query-entry-r2.*
   Cache-Control: public, max-age=31536000, immutable
 
-/homepage/20261130-decision-query-entry-r2.css
+
+/homepage/20261130-decision-query-entry-r3.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/homepage/20261130-decision-query-entry-r3.css
   Cache-Control: public, max-age=31536000, immutable
