@@ -268,7 +268,8 @@ describe("前台導覽", () => {
     expect(app).toContain("退回門市修改");
     expect(app).toContain("data-correction-reason");
     expect(app).toContain("corrections/open");
-    expect(app).toContain("${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}${itemTable(p)}");
+    expect(app).toContain("${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}");
+    expect(app).toContain("${itemTable(p)}");
     expect(style).toContain(".approved-correction-panel");
     expect(worker).toContain("assertHq(who.role)");
     expect(worker).toContain("此門市已產生ERP檔，不能直接退回");
@@ -459,7 +460,8 @@ describe("前台導覽", () => {
     expect(html).toContain('id="calculation-sku-filter"');
     expect(app).toContain('data-sku-filter-scope="${scope}"');
     expect(app).toContain('data-allocation-row');
-    expect(app).toContain("分配${stores.size}間門市");
+    expect(app).toContain("調撥${stores(allocated)}店");
+    expect(app).toContain("配貨不足${stores(shortages)}店");
     expect(app).toContain('skuFilterBar("batch"');
     expect(app).toContain('if (state.config.role === "store") return ""');
     expect(style).toContain(".sku-search-toolbar");

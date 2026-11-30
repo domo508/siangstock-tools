@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261123-prepurchase-r4";
+  const APP_VERSION = "20261130-store-reasons-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -607,7 +607,7 @@
 
   function skuFilterBar(scope, query = "") {
     if (state.config.role === "store") return "";
-    return `<section class="sku-search-toolbar" aria-label="依ERP品號搜尋"><label><span>搜尋ERP品號</span><input type="search" value="${escapeHtml(query)}" placeholder="輸入完整或部分品號，例如 A101110" autocomplete="off" data-sku-filter-scope="${scope}"></label><button class="secondary-button compact" type="button" data-clear-sku-filter="${scope}">清除</button><p class="status-line" data-sku-filter-summary>輸入品號後，會彙總分配門市、筆數與件數。</p></section>`;
+    return `<section class="sku-search-toolbar" aria-label="依ERP品號搜尋"><label><span>搜尋ERP品號</span><input type="search" value="${escapeHtml(query)}" placeholder="輸入完整或部分品號，例如 A101110" autocomplete="off" data-sku-filter-scope="${scope}"></label><button class="secondary-button compact" type="button" data-clear-sku-filter="${scope}">清除</button><p class="status-line" data-sku-filter-summary role="status" aria-live="polite">輸入品號後，同時查看調撥與配貨不足；目前配量與未配量分開統計。</p></section>`;
   }
 
   function changeFilterBar() {
@@ -652,17 +652,29 @@
 
   function refreshSkuFilterSummary(scope) {
     const root = scope === "calculation" ? $("calculation-results") : $("batch-detail");
-    const query = scope === "calculation" ? state.calculationSku : state.batchSku;
+    const query = String(scope === "calculation" ? state.calculationSku : state.batchSku).normalize("NFKC").trim().toLocaleUpperCase("en-US");
+    const store = scope === "calculation" ? state.calculationStore : state.batchStore;
     const summary = root?.querySelector("[data-sku-filter-summary]");
     if (!summary) return;
-    if (!query) { summary.textContent = "輸入品號後，會彙總分配門市、筆數與件數。"; return; }
-    const rows = [...root.querySelectorAll("[data-allocation-row]")].filter((row) => !row.hidden && allocationQuantity(row, scope) > 0);
-    const skus = new Set(rows.map((row) => row.dataset.sku).filter(Boolean));
-    const stores = new Set(rows.map((row) => row.dataset.store).filter(Boolean));
-    const quantity = rows.reduce((sum, row) => sum + allocationQuantity(row, scope), 0);
-    summary.textContent = rows.length
-      ? `命中${skus.size}個品號・分配${stores.size}間門市・${rows.length}筆・合計${quantity}件`
-      : `找不到符合「${query}」且分配量大於0的品項。`;
+    if (!query) { summary.textContent = "輸入品號後，同時查看調撥與配貨不足；目前配量與未配量分開統計。"; return; }
+    const matching = [...root.querySelectorAll("[data-allocation-row]")].filter(row => (store === "all" || row.dataset.store === store) && String(row.dataset.sku || "").toLocaleUpperCase("en-US").includes(query));
+    const allocated = matching.filter(row => !row.hidden);
+    const shortages = [...root.querySelectorAll("[data-shortage-quantity]")].filter(row => !row.hidden);
+    const skus = new Set([...allocated, ...shortages].map(row => row.dataset.sku).filter(Boolean));
+    const stores = rows => new Set(rows.map(row => row.dataset.store).filter(Boolean)).size;
+    const values = allocated.map(row => allocationQuantity(row, scope));
+    const quantity = values.every(Number.isFinite) ? `${values.reduce((sum, value) => sum + value, 0)}件` : "數量待修正";
+    const zero = values.filter(value => value === 0).length;
+    const unfilled = shortages.reduce((sum, row) => sum + Number(row.dataset.shortageQuantity || 0), 0);
+    const hidden = matching.length - allocated.length;
+    const notice = hidden ? `另${hidden}筆調撥資料被商品篩選隱藏，可關閉「只看異動品項」或切回全部來源查看。` : "";
+    if (!skus.size) {
+      summary.textContent = hidden ? notice : `目前門市範圍找不到符合「${query}」的調撥或配貨不足資料。`;
+      return;
+    }
+    const allocationText = allocated.length ? `調撥${stores(allocated)}店／${allocated.length}筆，目前配量${quantity}${zero ? `（歸零${zero}筆）` : ""}` : "本範圍無調撥明細";
+    const shortageText = shortages.length ? `配貨不足${stores(shortages)}店／${shortages.length}筆，未配${unfilled}件（本批快照）` : "本範圍無配貨不足資料";
+    summary.textContent = `命中${skus.size}個品號｜${allocationText}｜${shortageText}。${notice}`;
   }
 
   function renderShortageProducts(rows, persisted = false) {
@@ -697,13 +709,14 @@
     const root = scope === "calculation" ? $("calculation-results") : $("batch-detail");
     if (!root) return;
     const storeCode = scope === "calculation" ? state.calculationStore : state.batchStore;
-    const skuQuery = (scope === "calculation" ? state.calculationSku : state.batchSku).trim().toLocaleUpperCase("en-US");
+    const skuQuery = (scope === "calculation" ? state.calculationSku : state.batchSku).normalize("NFKC").trim().toLocaleUpperCase("en-US");
     root.querySelectorAll("[data-store-row]").forEach((row) => {
       const storeMatches = storeCode === "all" || row.dataset.store === storeCode;
       const skuMatches = !skuQuery || String(row.dataset.sku || "").toLocaleUpperCase("en-US").includes(skuQuery);
-      const changeMatches = scope !== "batch" || state.config.role === "store" || !state.batchChangesOnly || rowHasChanges(row);
+      const isShortage = Object.prototype.hasOwnProperty.call(row.dataset, "shortageQuantity");
+      const changeMatches = isShortage || scope !== "batch" || state.config.role === "store" || !state.batchChangesOnly || rowHasChanges(row);
       const source=root.querySelector('[data-new-product-filter]')?.value||'all';
-      const sourceMatches=scope!=='batch'||source==='all'||(source==='new')===(row.dataset.newProduct==='true');
+      const sourceMatches=isShortage||scope!=='batch'||source==='all'||(source==='new')===(row.dataset.newProduct==='true');
       row.hidden = !(storeMatches && skuMatches && changeMatches && sourceMatches);
     });
     refreshShortageProductSummaries(root);
@@ -1372,12 +1385,12 @@
         ...(!hasSnapshot ? [evidence("批次快照", "舊批次未保存完整判斷明細；原建議、確認量及可售至仍可正常查閱", true)] : [])
       ].join("");
       const columns = (state.config.role !== "store" ? 7 : 4) + (canChangeItems ? 1 : 0) + 1;
-      return `<tr class="${changeClass.trim()}" data-store-row data-store="${item.store_code}" data-sku="${escapeHtml(item.sku)}" data-suggested="${Number(item.suggested_quantity || 0)}" data-review-base="${reviewBase}" data-saved-quantity="${reviewQuantity}" data-saved-reason="${escapeHtml(state.config.role === "store" ? item.store_reason || "" : item.hq_reason || "")}" data-auto-excluded="${autoExcluded ? "true" : "false"}" data-supply-known="${supplyKnown ? "true" : "false"}" data-supply-ceiling="${supplyCeiling}" data-other-allocated="${otherAllocated}" data-allocation-row data-allocation-quantity="${approved}" data-product-name="${escapeHtml(item.product_name)}" data-new-product="${item.new_product_allocation?"true":"false"}" data-projection-basis="${escapeHtml(snapshot.newProductProjectionBasis||"")}" data-item-type="${item.item_type || "regular"}" data-calculation-date="${escapeHtml(item.calculation_date)}" data-base="${Number(item.base_quantity || 0)}" data-daily="${Number(item.daily_usage || 0)}" data-display-gap="${Number(item.display_gap || 0)}" data-system-projection="${escapeHtml(item.system_projection || "")}" data-system-reason="${escapeHtml(systemReason)}" data-manual="${manual ? "true" : "false"}"><td class="decision-toggle-cell" data-label="判斷依據">${detailButton(id)}</td>${state.config.role !== "store" ? `<td data-label="門市"><strong>${escapeHtml(item.store_code)}</strong><small>${escapeHtml(state.config.stores[item.store_code]?.name || "")}</small></td>` : ""}<td data-label="品項">${identity}</td><td data-label="系統建議" class="decision-stage-cell">${systemCell}</td><td data-label="門市確認" class="decision-stage-cell">${confirmedCell}</td><td data-label="門市原因"><textarea data-reason class="reason-input" rows="2" maxlength="300" ${editable ? "" : "disabled"} placeholder="未調整可留白">${escapeHtml(item.store_reason || "")}</textarea></td>${state.config.role !== "store" ? `<td data-label="總部核准" class="decision-stage-cell">${approvedCell}</td><td data-label="總部原因"><textarea data-hq-reason class="reason-input" rows="2" maxlength="300" ${rowHqEditable ? "" : "disabled"} placeholder="未調整可留白">${escapeHtml(item.hq_reason || "")}</textarea></td>` : ""}${canChangeItems ? `<td data-label="品項操作">${editable || rowHqEditable ? `<button class="secondary-button compact remove-item-button" type="button" data-remove-item data-mode="${state.config.role === "store" ? "store" : "hq"}">${removed ? "恢復此品項" : "移除此品項"}</button>` : "—"}</td>` : ""}</tr>${warningRow(id, columns)}${detailRow(id, columns, evidenceContent)}`;
+      return `<tr class="${changeClass.trim()}" data-store-row data-store="${item.store_code}" data-sku="${escapeHtml(item.sku)}" data-suggested="${Number(item.suggested_quantity || 0)}" data-review-base="${reviewBase}" data-saved-quantity="${reviewQuantity}" data-saved-reason="${escapeHtml(state.config.role === "store" ? item.store_reason || "" : item.hq_reason || "")}" data-auto-excluded="${autoExcluded ? "true" : "false"}" data-supply-known="${supplyKnown ? "true" : "false"}" data-supply-ceiling="${supplyCeiling}" data-other-allocated="${otherAllocated}" data-allocation-row data-allocation-quantity="${approved}" data-product-name="${escapeHtml(item.product_name)}" data-new-product="${item.new_product_allocation?"true":"false"}" data-projection-basis="${escapeHtml(snapshot.newProductProjectionBasis||"")}" data-item-type="${item.item_type || "regular"}" data-calculation-date="${escapeHtml(item.calculation_date)}" data-base="${Number(item.base_quantity || 0)}" data-daily="${Number(item.daily_usage || 0)}" data-display-gap="${Number(item.display_gap || 0)}" data-system-projection="${escapeHtml(item.system_projection || "")}" data-system-reason="${escapeHtml(systemReason)}" data-manual="${manual ? "true" : "false"}"><td class="decision-toggle-cell" data-label="判斷依據">${detailButton(id)}</td>${state.config.role !== "store" ? `<td data-label="門市"><strong>${escapeHtml(item.store_code)}</strong><small>${escapeHtml(state.config.stores[item.store_code]?.name || "")}</small></td>` : ""}<td data-label="品項">${identity}</td><td data-label="系統建議" class="decision-stage-cell">${systemCell}</td><td data-label="門市確認" class="decision-stage-cell">${confirmedCell}</td><td data-label="門市原因">${state.config.role === "store" ? storeReasonSelect(item.store_reason || "", confirmed, Number(item.suggested_quantity || 0), manual, reviewQuantity, editable, "data-reason", `${item.sku}門市異動原因`) : `<textarea data-reason class="reason-input" rows="2" maxlength="300" disabled placeholder="未調整可留白">${escapeHtml(item.store_reason || "")}</textarea>`}</td>${state.config.role !== "store" ? `<td data-label="總部核准" class="decision-stage-cell">${approvedCell}</td><td data-label="總部原因"><textarea data-hq-reason class="reason-input" rows="2" maxlength="300" ${rowHqEditable ? "" : "disabled"} placeholder="未調整可留白">${escapeHtml(item.hq_reason || "")}</textarea></td>` : ""}${canChangeItems ? `<td data-label="品項操作">${editable || rowHqEditable ? `<button class="secondary-button compact remove-item-button" type="button" data-remove-item data-mode="${state.config.role === "store" ? "store" : "hq"}">${removed ? "恢復此品項" : "移除此品項"}</button>` : "—"}</td>` : ""}</tr>${warningRow(id, columns)}${detailRow(id, columns, evidenceContent)}`;
     }).join("")}</tbody></table></div></section>` : "";
     const storeOptions = payload.storeStatuses.filter((row) => row.status !== "approved" && (!correctionOpen || correctionStores.has(row.store_code))).map((row) => `<option value="${row.store_code}">${row.store_code} ${escapeHtml(state.config.stores[row.store_code]?.name || "")}</option>`).join("");
-    const manualForm = canChangeItems ? `<section class="result-section manual-item-section"><h3>人工新增品項</h3><p>輸入完整ERP品號後，系統會帶入品名、「系統未建議原因」與「申請後預估可售至」。推估沿用本批次建立時的門市庫存、待發貨／在途及近42天現場銷售基準；送出後總部覆核會看到相同欄位。移除既有品項仍會保留稽核紀錄。</p><div class="manual-item-form">${state.config.role !== "store" ? `<label><span>門市</span><select data-manual-store>${storeOptions}</select></label>` : ""}<label><span>品項類型</span><select data-manual-type><option value="regular">一般必要補貨</option><option value="special_stock">建議調撥</option><option value="activity_gift">活動／贈品</option><option value="consumable">提袋耗材</option></select></label><label><span>ERP品號</span><input data-manual-sku maxlength="80" autocomplete="off"></label><label><span>品名（自動帶入）</span><input data-manual-name maxlength="300" readonly></label><label><span>${state.config.role === "store" ? "門市確認量" : "總部核准量"}</span><input data-manual-quantity type="number" min="1" step="1"></label><label><span>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至</span><output data-manual-projection>請先輸入品號與數量</output></label><label class="manual-system-reason-field"><span>系統未建議原因</span><output data-manual-system-reason>請先輸入品號</output></label><label class="manual-reason-field"><span>新增原因</span><textarea data-manual-reason class="reason-input" rows="2" maxlength="300" autocomplete="off"></textarea></label><button class="secondary-button" type="button" data-local-action="add-item">加入確認清單</button></div><p class="manual-supply-warning" data-manual-supply-warning role="alert" hidden></p><p class="status-line" data-manual-status></p><div class="result-table-wrap"><table class="transfer-table manual-item-table"><thead><tr><th>門市</th><th>ERP品號</th><th>品名</th><th>類型</th><th>系統建議</th><th>系統未建議原因</th><th>${state.config.role === "store" ? "門市確認量" : "總部核准量"}</th><th>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至</th><th>原因</th><th>操作</th></tr></thead><tbody data-manual-rows></tbody></table></div></section>` : "";
+    const manualForm = canChangeItems ? `<section class="result-section manual-item-section"><h3>人工新增品項</h3><p>輸入完整ERP品號後，系統會帶入品名、「系統未建議原因」與「申請後預估可售至」。推估沿用本批次建立時的門市庫存、待發貨／在途及近42天現場銷售基準；送出後總部覆核會看到相同欄位。移除既有品項仍會保留稽核紀錄。</p><div class="manual-item-form">${state.config.role !== "store" ? `<label><span>門市</span><select data-manual-store>${storeOptions}</select></label>` : ""}<label><span>品項類型</span><select data-manual-type><option value="regular">一般必要補貨</option><option value="special_stock">建議調撥</option><option value="activity_gift">活動／贈品</option><option value="consumable">提袋耗材</option></select></label><label><span>ERP品號</span><input data-manual-sku maxlength="80" autocomplete="off"></label><label><span>品名（自動帶入）</span><input data-manual-name maxlength="300" readonly></label><label><span>${state.config.role === "store" ? "門市確認量" : "總部核准量"}</span><input data-manual-quantity type="number" min="1" step="1"></label><label><span>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至</span><output data-manual-projection>請先輸入品號與數量</output></label><label class="manual-system-reason-field"><span>系統未建議原因</span><output data-manual-system-reason>請先輸入品號</output></label><label class="manual-reason-field"><span>新增原因</span>${state.config.role === "store" ? storeReasonSelect("", 1, 0, true, null, true, "data-manual-reason", "新增原因") : `<textarea data-manual-reason class="reason-input" rows="2" maxlength="300" autocomplete="off"></textarea>`}</label><button class="secondary-button" type="button" data-local-action="add-item">加入確認清單</button></div><p class="manual-supply-warning" data-manual-supply-warning role="alert" hidden></p><p class="status-line" data-manual-status></p><div class="result-table-wrap"><table class="transfer-table manual-item-table"><thead><tr><th>門市</th><th>ERP品號</th><th>品名</th><th>類型</th><th>系統建議</th><th>系統未建議原因</th><th>${state.config.role === "store" ? "門市確認量" : "總部核准量"}</th><th>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至</th><th>原因</th><th>操作</th></tr></thead><tbody data-manual-rows></tbody></table></div></section>` : "";
     const shortages = payload.shortages || [];
-    const shortageTable = shortages.length ? `<section class="result-section shortage-section" data-store-section><h3>缺貨未配與後續補貨狀態</h3><p>依品號彙整目前篩選門市的未配量；展開可看各店原因與後續狀態。這些數量不會加入門市確認量或ERP檔。</p><div class="shortage-product-list">${renderShortageProducts(shortages, true)}</div></section>` : "";
+    const shortageTable = shortages.length ? `<section class="result-section shortage-section" data-store-section><h3>缺貨未配與後續補貨狀態</h3><p>依目前門市與品號篩選顯示各店未配量，不套用商品異動或新品來源篩選。未配量為本批計算快照，不隨覆核改量重算；展開可看各店需求、原因與後續狀態，不會加入門市確認量或ERP檔。</p><div class="shortage-product-list">${renderShortageProducts(shortages, true)}</div></section>` : "";
     return [
       table(payload.items.filter((item) => item.item_type === "regular"), "一般週補貨（必要調撥）"),
       table(payload.items.filter((item) => item.item_type === "special_stock"), "建議調撥（非必要）", "單人被套各材質前2名花色；可依現場判斷填0。"),
@@ -1386,6 +1399,49 @@
       shortageTable,
       manualForm
     ].join("");
+  }
+
+  function storeReasonDirection(quantity, suggested, manual, savedQuantity) {
+    if (manual && savedQuantity !== null) return quantity < savedQuantity ? "decrease" : quantity > savedQuantity ? "increase" : "unchanged";
+    return quantity < suggested ? "decrease" : quantity > suggested || manual ? "increase" : "unchanged";
+  }
+
+  function storeReasonChoices(quantity, suggested, manual, savedQuantity) {
+    const options = state.config.storeReasonOptions;
+    if (!options?.increase?.length || !options?.decrease?.length) return [];
+    const direction = storeReasonDirection(quantity, suggested, manual, savedQuantity);
+    return direction === "unchanged" ? [...options.increase, ...options.decrease] : options[direction];
+  }
+
+  function storeReasonSelect(reason, quantity, suggested, manual, savedQuantity, editable, attribute = "data-reason", label = "門市異動原因") {
+    const choices = storeReasonChoices(quantity, suggested, manual, savedQuantity);
+    const legacy = reason && !choices.includes(reason) ? `<option value="${escapeHtml(reason)}" selected>原原因（保留；改量請重選）：${escapeHtml(reason)}</option>` : "";
+    return `<div class="store-reason-field"><select ${attribute} class="reason-input store-reason-select" aria-label="${escapeHtml(label)}" ${editable ? "" : "disabled"}><option value="">請選擇原因</option>${legacy}${choices.map(value => `<option value="${escapeHtml(value)}" ${reason === value ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}</select><small data-store-reason-caption>${escapeHtml(reason || "請依實際原因選擇，不會自動帶入")}</small></div>`;
+  }
+
+  function refreshStoreReasonChoices(row) {
+    if (state.config.role !== "store") return;
+    const select = row.querySelector("select[data-reason]");
+    if (!select) return;
+    const quantity = Number(row.querySelector("[data-confirmed]")?.value || 0);
+    const saved = row.dataset.savedQuantity === "" ? null : Number(row.dataset.savedQuantity);
+    const html = storeReasonSelect(select.value, quantity, Number(row.dataset.suggested || 0), row.dataset.manual === "true", saved, !select.disabled);
+    // Retain the same focusable element, selected text and quantity; never choose a reason automatically.
+    const template = document.createElement("template"); template.innerHTML = html;
+    select.innerHTML = template.content.querySelector("select").innerHTML;
+    const caption = select.parentElement.querySelector("[data-store-reason-caption]");
+    if (caption) caption.textContent = select.value || "請依實際原因選擇，不會自動帶入";
+  }
+
+  function validRowStoreReason(row) {
+    if (state.config.role !== "store") return true;
+    const reason = row.querySelector("[data-reason]")?.value || "";
+    const quantity = Number(row.querySelector("[data-confirmed]")?.value || 0);
+    const suggested = Number(row.dataset.suggested || 0), manual = row.dataset.manual === "true";
+    const saved = row.dataset.savedQuantity === "" ? null : Number(row.dataset.savedQuantity);
+    if (saved !== null && quantity === saved && reason === (row.dataset.savedReason || "")) return true;
+    if (!reason && quantity === suggested && !manual) return true;
+    return storeReasonChoices(quantity, suggested, manual, saved).includes(reason);
   }
 
   let manualLookupTimer = 0;
@@ -1426,6 +1482,9 @@
           title = `總倉數量不足：${row.dataset.sku} 超過本批可供應量 ${total - ceiling} 件`;
           copy = `總倉本批最多可供應 ${ceiling} 件；目前各門市合計 ${total} 件。請修改數量，超出部分不會轉入缺貨未配。`;
         }
+      } else if (!validRowStoreReason(row)) {
+        tone = "danger"; blocking += 1; title = "請選擇適用的門市異動原因";
+        copy = "新增／加量與減量／刪除使用不同選項；原原因只在數量及原因均未改動時保留。請從下拉選單重新選擇後再暫存或送出。";
       } else if (quantity !== comparisonBase && !reason) {
         tone = "danger"; blocking += 1;
         title = quantity > comparisonBase ? "人工追加量尚未填寫原因" : "人工減量尚未填寫原因";
@@ -1545,12 +1604,14 @@
     row.classList.toggle("manual-excluded-item", autoExcluded);
     row.dataset.storeRow = ""; row.dataset.store = storeCode; row.dataset.sku = sku; row.dataset.suggested = "0"; row.dataset.reviewBase = "0"; row.dataset.savedQuantity = ""; row.dataset.savedReason = ""; row.dataset.autoExcluded = autoExcluded ? "true" : "false"; row.dataset.supplyKnown = skuInput.dataset.supplyKnown || "false"; row.dataset.supplyCeiling = skuInput.dataset.hqReleasable || "0"; row.dataset.otherAllocated = skuInput.dataset.otherAllocated || "0"; row.dataset.allocationRow = ""; row.dataset.allocationQuantity = String(quantity); row.dataset.productName = productName; row.dataset.itemType = type; row.dataset.calculationDate = projectionItem.calculation_date; row.dataset.base = String(projectionItem.base_quantity); row.dataset.daily = String(projectionItem.daily_usage); row.dataset.displayGap = String(projectionItem.display_gap); row.dataset.systemProjection = projectionItem.system_projection; row.dataset.systemReason = systemReason; row.dataset.manual = "true";
     row.className = autoExcluded ? "item-warning" : "item-human-change";
-    row.innerHTML = `<td>${storeCode}</td><td>${escapeHtml(sku)}<span class="manual-item-badge${autoExcluded ? " warn" : ""}">${autoExcluded ? "自動排除・人工申請" : "人工新增"}</span><span class="change-badges" data-change-badges><span>人工新增</span><span>待暫存</span></span></td><td>${escapeHtml(productName)}</td><td>${labels[type]}</td><td>0</td><td class="decision-reason-cell">${escapeHtml(systemReason)}</td><td>${state.config.role === "store" ? `<input data-confirmed type="number" min="1" step="${type === "consumable" ? 100 : 1}" value="${quantity}">` : `<input data-confirmed type="number" value="0" disabled><input data-approved type="number" min="1" step="${type === "consumable" ? 100 : 1}" value="${quantity}">`}</td><td data-${state.config.role === "store" ? "confirmed" : "approved"}-projection>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至：${escapeHtml(rowProjection(projectionItem, quantity))}</td><td>${state.config.role === "store" ? `<textarea data-reason class="reason-input" rows="2" maxlength="300">${escapeHtml(reason)}</textarea>` : `<input data-reason type="hidden" value=""><textarea data-hq-reason class="reason-input" rows="2" maxlength="300">${escapeHtml(reason)}</textarea>`}</td><td><button class="secondary-button compact remove-item-button" type="button" data-remove-unsaved>取消新增</button></td>`;
+    row.innerHTML = `<td>${storeCode}</td><td>${escapeHtml(sku)}<span class="manual-item-badge${autoExcluded ? " warn" : ""}">${autoExcluded ? "自動排除・人工申請" : "人工新增"}</span><span class="change-badges" data-change-badges><span>人工新增</span><span>待暫存</span></span></td><td>${escapeHtml(productName)}</td><td>${labels[type]}</td><td>0</td><td class="decision-reason-cell">${escapeHtml(systemReason)}</td><td>${state.config.role === "store" ? `<input data-confirmed type="number" min="1" step="${type === "consumable" ? 100 : 1}" value="${quantity}">` : `<input data-confirmed type="number" value="0" disabled><input data-approved type="number" min="1" step="${type === "consumable" ? 100 : 1}" value="${quantity}">`}</td><td data-${state.config.role === "store" ? "confirmed" : "approved"}-projection>${state.config.role === "store" ? "申請後" : "核准後"}預估可售至：${escapeHtml(rowProjection(projectionItem, quantity))}</td><td>${state.config.role === "store" ? `${storeReasonSelect(reason, quantity, 0, true, null, true, "data-reason", `${sku}門市異動原因`)}` : `<input data-reason type="hidden" value=""><textarea data-hq-reason class="reason-input" rows="2" maxlength="300">${escapeHtml(reason)}</textarea>`}</td><td><button class="secondary-button compact remove-item-button" type="button" data-remove-unsaved>取消新增</button></td>`;
     const warning = document.createElement("tr"); warning.className = "decision-warning-row"; warning.dataset.quantityWarning = ""; warning.hidden = true; warning.innerHTML = '<td colspan="10"></td>';
     detail.querySelector("[data-manual-rows]").append(row, warning);
     row.querySelectorAll("textarea.reason-input").forEach(autoSizeReasonField);
     applyResultFilters("batch");
     skuInput.value = ""; nameInput.value = ""; quantityInput.value = ""; reasonInput.value = ""; detail.querySelector("[data-manual-projection]").textContent = "請先輸入品號與數量"; detail.querySelector("[data-manual-system-reason]").textContent = "請先輸入品號";
+    const reasonCaption = reasonInput.parentElement.querySelector("[data-store-reason-caption]");
+    if (reasonCaption) reasonCaption.textContent = "請依實際原因選擇，不會自動帶入";
     status.textContent = `${storeCode}／${sku}已加入畫面；按暫存、送出或核准後才會正式保存。`;
     refreshDialogQuantityWarnings();
   }
@@ -1600,6 +1661,7 @@
     const input = event.target.closest("[data-confirmed], [data-approved]");
     if (!input) return;
     const row = input.closest("tr");
+    refreshStoreReasonChoices(row);
     const item = { item_type: row.dataset.itemType, calculation_date: row.dataset.calculationDate, base_quantity: Number(row.dataset.base), daily_usage: Number(row.dataset.daily), display_gap: Number(row.dataset.displayGap), system_projection: row.dataset.systemProjection, projection_basis:row.dataset.projectionBasis, manual: row.dataset.manual === "true" };
     const persisted=state.activeBatch?.items.find(x=>x.store_code===row.dataset.store && x.sku===row.dataset.sku && x.item_type===row.dataset.itemType);
     if(persisted) item.decision_snapshot=persisted.decision_snapshot;
@@ -1746,7 +1808,7 @@
     const scheduleText = Object.values(schedule).map((row) => `${row.storeCode} 本批${row.currentArrivalDate}／下一輪${row.nextArrivalDate}`).join("；");
     const activeCorrection = p.storeStatuses.find((row) => row.correction_mode);
     const correctionNotice = activeCorrection ? `<p class="result-alert warn"><strong>${activeCorrection.correction_mode === "store" ? "已退回門市修改" : "總部更正中"}：</strong>${escapeHtml(activeCorrection.store_code)}・第${escapeHtml(activeCorrection.correction_revision)}版・${escapeHtml(activeCorrection.correction_reason || "未填原因")}。原核准內容已保留，重新核准後才可產生ERP。</p>` : "";
-    $("batch-detail").innerHTML = `<p class="eyebrow">${escapeHtml(p.batch.week_key)}</p><h2>${escapeHtml(p.batch.id)}</h2><p>${state.config.role === "store" ? "本店回覆期限" : "共同回覆期限"}：${escapeHtml(deadlineLabel(replyDeadline(p,p.storeStatuses.find(row=>row.store_code===state.config.storeCode))))}（台北時間）・批次狀態：${escapeHtml(batchStatusLabel(p.batch.status))}</p>${scheduleText ? `<p class="status-line">到店日快照：${escapeHtml(scheduleText)}</p>` : ""}${supersededNotice}${correctionNotice}${storeFilterBar("batch", storeCodes, state.batchStore)}${skuFilterBar("batch", state.batchSku)}${changeFilterBar()}${replyDeadlinePanel(p)}${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}${itemTable(p)}${replyExtensionHistory(p)}<div class="detail-actions">${detailActions(p)}</div><section data-blocking-list class="blocking-list result-alert danger" aria-live="polite" hidden></section><p id="dialog-status" class="status-line"></p>`;
+    $("batch-detail").innerHTML = `<p class="eyebrow">${escapeHtml(p.batch.week_key)}</p><h2>${escapeHtml(p.batch.id)}</h2><p>${state.config.role === "store" ? "本店回覆期限" : "共同回覆期限"}：${escapeHtml(deadlineLabel(replyDeadline(p,p.storeStatuses.find(row=>row.store_code===state.config.storeCode))))}（台北時間）・批次狀態：${escapeHtml(batchStatusLabel(p.batch.status))}</p>${scheduleText ? `<p class="status-line">到店日快照：${escapeHtml(scheduleText)}</p>` : ""}${supersededNotice}${correctionNotice}${storeFilterBar("batch", storeCodes, state.batchStore)}${skuFilterBar("batch", state.batchSku)}${changeFilterBar()}${replyDeadlinePanel(p)}${approvedCorrectionPanel(p)}${statusOverview(p)}${supplyQuotaPanel(p)}${state.config.role === "store" ? `<p class="store-reason-help">新增／加量請從5項原因選擇；減量／刪除請從3項原因選擇。未改量可留白；舊原因會保留，改量後須重新選擇適用原因。</p>` : ""}${itemTable(p)}${replyExtensionHistory(p)}<div class="detail-actions">${detailActions(p)}</div><section data-blocking-list class="blocking-list result-alert danger" aria-live="polite" hidden></section><p id="dialog-status" class="status-line"></p>`;
     $("batch-detail").querySelector(".detail-actions").insertAdjacentHTML("beforebegin", perStoreActions(p));
     $("batch-detail").querySelectorAll("textarea.reason-input").forEach(autoSizeReasonField);
     $("batch-dialog").showModal();
@@ -1985,6 +2047,11 @@
     if (event.target.matches("[data-reason], [data-hq-reason]")) refreshDialogQuantityWarnings();
   });
   $("batch-detail").addEventListener("change", (event) => {
+    if (event.target.matches("select[data-reason],select[data-manual-reason]")) {
+      const caption = event.target.parentElement.querySelector("[data-store-reason-caption]");
+      if (caption) caption.textContent = event.target.value || "請依實際原因選擇，不會自動帶入";
+      if (event.target.matches("[data-reason]")) { applyRowChangeState(event.target.closest("tr")); refreshDialogQuantityWarnings(); }
+    }
     if (event.target.matches("[data-manual-store]")) scheduleManualItemLookup();
     if (event.target.matches("[data-manual-type]")) {
       const quantity = $("batch-detail").querySelector("[data-manual-quantity]");

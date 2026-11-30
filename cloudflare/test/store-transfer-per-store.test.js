@@ -12,7 +12,7 @@ const id = 'TR-PER-STORE';
 const hq = 'siang01@siangapato.com.tw';
 const email = { R00: 'tpzssa@siangapato.com.tw', R01: 'txg_sianga_pato@siangapato.com.tw' };
 async function call(path, method = 'GET', body, actor = hq) {
-  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261123-prepurchase-r4' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
+  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261130-store-reasons-r1' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
 }
 const detail = async () => (await call(`/batches/${id}`)).json();
 const items = store => ['PASS', 'EDIT', 'ZERO'].map(sku => ({storeCode:store,sku,productName:`合成${sku}`,suggestedQuantity:2,itemType:'regular',calculationDate:'2026-11-04',decisionSnapshot:{hqAvailable:20,hqReleasable:20,hqSupplyCeiling:20,...(sku==='PASS'?{salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46}:{} )}}));
@@ -59,7 +59,7 @@ it('總部延長指定門市後原批次可接續人工增減、送審及逐店E
   const own=await (await call(`/batches/${id}`, 'GET',undefined,email.R01)).json();
   expect(own.replyExtensions).toEqual([]);
   await expect(submit('R01')).rejects.toThrow(/截止/);
-  const changed=storeRows('R00').map(i=>({...i,confirmedQuantity:i.sku==='ZERO'?0:i.sku==='EDIT'?3:2,reason:i.sku==='PASS'?'':'合成門市改量'}));
+  const changed=storeRows('R00').map(i=>({...i,confirmedQuantity:i.sku==='ZERO'?0:i.sku==='EDIT'?3:2,reason:i.sku==='PASS'?'':i.sku==='ZERO'?'目前庫存足夠':'當日售出回補'}));
   expect((await call(`/batches/${id}/stores/R00/save`,'PUT',{items:changed},email.R00)).status).toBe(200);
   expect((await call(`/batches/${id}/stores/R00/submit`,'PUT',{items:changed},email.R00)).status).toBe(200);
   expect((await approve('R00',true)).status).toBe(200);
@@ -135,7 +135,7 @@ it('原9點批次延至18點後可修改及送出，18點仍截止且不改到�
   await expect(submit('R00')).rejects.toThrow(/截止/);
   sql.exec('DROP TABLE store_transfer_deadline_adjustments');
   sql.exec(readFileSync('worker/migrations/0050_store_transfer_reply_1800.sql','utf8'));
-  const changed=storeRows('R00').map(i=>({...i,confirmedQuantity:i.sku==='ZERO'?0:3,reason:'合成調整'}));
+  const changed=storeRows('R00').map(i=>({...i,confirmedQuantity:i.sku==='ZERO'?0:3,reason:i.sku==='ZERO'?'目前庫存足夠':'當日售出回補'}));
   expect((await call(`/batches/${id}/stores/R00/save`,'PUT',{items:changed},email.R00)).status).toBe(200);
   expect((await call(`/batches/${id}/stores/R00/submit`,'PUT',{items:changed},email.R00)).status).toBe(200);
   expect((await detail()).batch.arrival_schedule).toBe(schedule);

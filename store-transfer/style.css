@@ -496,3 +496,15 @@ html, body { max-width: 100%; overflow-x: clip; }
 .candidate-list{max-height:480px;overflow:auto;margin:16px 0}.candidate-line{display:flex;align-items:flex-start;gap:12px;padding:14px 8px;border-bottom:1px solid #d8e4e8;overflow-wrap:anywhere}.candidate-line input{width:20px;flex:0 0 20px;margin-top:3px}.candidate-line small{color:#64778a}.candidate-filters{display:flex;gap:16px;flex-wrap:wrap;margin:16px 0}.candidate-filters label{flex:1;min-width:0}#new-candidate-panel button{white-space:normal;overflow-wrap:anywhere;max-width:100%}#new-candidate-panel summary{cursor:pointer;font-weight:700}#new-candidate-panel .detail-actions{flex-wrap:wrap}@media(max-width:480px){.candidate-filters{display:grid;grid-template-columns:1fr}#new-candidate-panel .detail-actions button{width:100%}}
 
 .candidate-filters label{display:grid;gap:8px;font-weight:700}.candidate-filters input,.candidate-filters select{width:100%;min-width:0;min-height:46px;padding:10px 12px;border:1px solid #c9d8e2;border-radius:10px;background:#fff;font:inherit;color:#17324d}#new-candidate-panel [aria-label="新品狀態確認預覽"]{margin-top:20px;padding:16px;background:#eef7f9;border:1px solid #c9d8e2;border-radius:14px}#new-candidate-panel [aria-label="新品狀態確認預覽"] button{margin:6px 8px 0 0}
+
+.sku-search-toolbar [data-sku-filter-summary] { min-width:0; overflow-wrap:anywhere; }
+
+.store-reason-select { width:100%; min-width:0; max-width:100%; min-height:44px; font:inherit; color:#17324d; background:#fff; border:1px solid #b5cad3; border-radius:8px; padding:8px; }
+[data-store-reason-caption], .store-reason-help { overflow-wrap:anywhere; }
+[data-store-reason-caption] { display:block; margin-top:6px; color:#64778a; font-size:.85rem; font-weight:400; }
+
+.store-reason-field { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+@media(max-width:760px) { .workflow-table tbody { grid-template-columns:minmax(0,1fr); } .workflow-table tr { min-width:0; } .workflow-table td { box-sizing:border-box; max-width:100%; } }
+
+.workflow-table [data-store-reason-caption] { white-space:normal; overflow-wrap:anywhere; }
+@media(max-width:760px) { .workflow-table td:has(.store-reason-field) { grid-template-columns:minmax(0,1fr); } }
