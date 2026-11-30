@@ -4144,7 +4144,7 @@
   });
   const decisionQuery = globalThis.ProcurementDecisionQuery.createController({
     document, ensureCurrent: checkRuntimeVersion, decode: decodeSharedSnapshot,
-    getCurrent: () => state.analysis ? { analysis: state.analysis, controls: {}, id: state.parentBatchId || state.draftId, activeWorkUnit: state.activeWorkUnit } : null,
+    getCurrent: () => state.analysis ? { analysis: state.analysis, controls: state.latestDraft?.analysis === state.analysis ? (state.latestDraft.controls || {}) : {}, id: state.parentBatchId || state.draftId, activeWorkUnit: state.activeWorkUnit } : null,
     getRulesVersion: () => state.procurementRulesVersion,
     getMasterHash: () => state.sourceMetadata?.master?.sha256 || ""
   });
