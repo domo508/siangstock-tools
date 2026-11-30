@@ -8,7 +8,7 @@
   <title>採購規則管理｜翔仔居家</title>
   <link rel="stylesheet" href="../../cost-analysis/style.css">
   <link rel="stylesheet" href="../style.css?v=20260914-rules-r2">
-  <link rel="stylesheet" href="style.css?v=20261014-transfer-rules-r7">
+  <link rel="stylesheet" href="style.css?v=20261130-purchase-unit-hierarchy-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -61,9 +61,11 @@
     </section>
 
     <section class="panel" aria-labelledby="unit-title">
-      <div class="section-heading compact"><div><p class="eyebrow">箱入數／採購倍數</p><h2 id="unit-title">採購單位</h2><p>供應商、品類及尺寸使用連動選單；特定尺寸優先於「其它品項」，避免名稱輸入不同而未套用。</p></div><button id="add-unit" class="secondary-button" type="button">新增品項規則</button></div>
-      <div class="rule-condition-help"><strong>套用順序</strong><span>供應商＋品類＋尺寸 → 供應商＋品類 → 其它品項。新增規則預設停用，填妥採購單位後再啟用。</span></div>
-      <div class="result-table-wrap"><table class="rules-table purchase-unit-rules-table"><thead><tr><th>啟用</th><th>供應商</th><th>品類</th><th>尺寸／規格</th><th>數量／倍數</th><th>套用說明</th><th></th></tr></thead><tbody id="unit-rows"></tbody></table></div>
+      <div class="section-heading compact"><div><p class="eyebrow">箱入數／採購倍數</p><h2 id="unit-title" tabindex="-1">採購單位</h2><p>依供應商、品類、系列／款式及規格設定；系列可選全部。既有條件及倍數保持原樣，新增規則才採分層判斷。</p></div><button id="add-unit" class="secondary-button" type="button">新增品項規則</button></div>
+      <div class="rule-condition-help"><strong>套用順序</strong><span>指定品號 → 系列＋規格 → 系列通用 → 品類規格 → 品類通用；未命中新分層規則時沿用既有規則。同優先層重疊須先修正。新增預設停用，不自動填採購倍數。</span></div>
+      <div class="unit-master-controls"><button id="unit-load-master" class="secondary-button" type="button">讀取最新商品主檔供選單與預覽</button><p id="unit-master-status" role="status" aria-live="polite">尚未讀取主檔；既有規則可查看，新增分層規則請先讀取並核對命中商品。</p></div>
+      <details><summary>分層設定怎麼使用？</summary><p>先讀取主檔，再新增規則。選供應商、品類，依需要指定系列及規格，填採購倍數後核對命中商品，再勾啟用並填原因儲存。主檔只在瀏覽器讀取，不上傳、不修改原檔；更新主檔不會自動改寫規則。</p><p>系列依明確毛巾名稱、主檔系列或款式類別辨識；不明項目列待確認，不猜採購倍數。「2入組」是商品包裝，不等於採購倍數。N31011僅在新分層辨識依確認歸毛巾，原主檔及商品狀態不變。</p><p>已完成回匯、核准及ERP批次沿用原快照；此處只供後續新採購計算使用。既有規則不自動轉換。</p></details>
+      <div id="unit-rows" class="unit-rule-list"></div>
     </section>
 
     <section id="store-inventory" class="panel" aria-labelledby="store-title">
@@ -95,10 +97,10 @@
     <footer><p>每次儲存都會建立新版本，保留修改人、時間與原因。</p></footer>
   </main>
   <script src="../../inventory/assets/xlsx.full.min.js"></script>
-  <script src="../core.js?v=20261127-procurement-low-stock-inclusive-r1"></script>
+  <script src="../core.js?v=20261130-procurement-unit-hierarchy-r1"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="admin.js?v=20261130-special-requests-r1"></script>
+  <script src="admin.js?v=20261130-purchase-unit-hierarchy-r1"></script>
 </body>
 </html>

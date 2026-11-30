@@ -37,7 +37,7 @@
 .spring-festival-rule .checkbox-field input { width: auto; min-height: auto; }
 .spring-festival-rule p { grid-column: 1 / -1; margin: 0; color: var(--muted, #64778a); line-height: 1.6; }
 .table-action { border: 0; background: transparent; color: #9e342b; cursor: pointer; text-decoration: underline; }
-.save-panel { position: sticky; bottom: 1rem; z-index: 3; box-shadow: 0 10px 30px rgb(0 0 0 / 12%); }
+.save-panel { position: static; bottom: 1rem; z-index: 3; box-shadow: 0 10px 30px rgb(0 0 0 / 12%); }
 #access-status { margin-left: 1rem; }
 .rule-condition-help { display: flex; gap: .65rem; align-items: baseline; margin: .9rem 0; padding: .8rem 1rem; border: 1px solid #c9dde3; border-radius: 14px; color: var(--navy, #153f63); background: #f3f9f9; }
 .rule-condition-help span { color: var(--muted, #64778a); line-height: 1.6; }
@@ -75,3 +75,18 @@
   .version-warning { align-items: stretch; flex-direction: column; padding: 14px 18px; }
   .version-warning .primary-button { width: 100%; }
 }
+
+.unit-rule-list { display:grid; gap:1rem; margin-top:1rem; }
+.unit-rule-card { min-width:0; border:1px solid #c9dde3; border-radius:18px; padding:1rem; background:#f7fbfb; }
+.unit-rule-card h3 { margin:0 0 1rem; color:#153f63; }
+.unit-rule-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:.8rem; }
+.unit-field { min-width:0; display:grid; align-content:start; gap:.4rem; color:#153f63; font-weight:700; }
+.unit-field input,.unit-field select { min-width:0; width:100%; box-sizing:border-box; min-height:44px; font:inherit; }
+.unit-field input[type=checkbox] { width:24px; }
+.unit-legacy-conditions { grid-column:span 2; overflow-wrap:anywhere; margin:0; }
+.unit-rule-actions,.unit-master-controls { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; margin:1rem 0; }
+.unit-master-controls p { flex:1 1 260px; overflow-wrap:anywhere; }
+.unit-preview { max-height:20rem; overflow:auto; overflow-wrap:anywhere; }
+.unit-rule-card details summary { cursor:pointer; padding:.6rem 0; }
+@media(max-width:760px){.unit-rule-fields{grid-template-columns:1fr}.unit-legacy-conditions{grid-column:auto}.unit-rule-actions button,.unit-master-controls button{width:100%}.save-panel{position:static}}
+.spring-festival-rule { min-inline-size:0; margin-inline:0; box-sizing:border-box; }

@@ -1,21 +1,10 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "20261130-special-requests-r1";
+  const APP_VERSION = "20261130-purchase-unit-hierarchy-r1";
   const state = { config: null, version: 0, rules: null, dirty: false, googleTokenClient: null, googleAccessToken: "", masterBySku: null, runtimeOutdated: false, latestRuntimeVersion: "" };
   const GOOGLE_READ_SCOPE = "openid email https://www.googleapis.com/auth/drive.readonly";
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  const UNIT_CATEGORIES = ["床包", "薄被套", "兩用被套", "枕套", "抱枕套", "枕頭／枕芯", "其它配件", "其它品項"];
-  const UNIT_SIZES = {
-    "床包": ["3.5尺", "5尺", "6尺", "7尺", "其它尺寸"],
-    "薄被套": ["4.5×6.5尺", "6×7尺", "其它尺寸"],
-    "兩用被套": ["4.5×6.5尺", "6×7尺", "其它尺寸"],
-    "枕套": ["無尺寸"],
-    "抱枕套": ["無尺寸"],
-    "枕頭／枕芯": ["無尺寸"],
-    "其它配件": ["有尺寸", "無尺寸", "全部規格"],
-    "其它品項": ["全部規格"]
-  };
   const get = (selector) => document.querySelector(selector);
   const elements = {
     versionWarning: get("#version-warning"), reloadLatest: get("#reload-latest-button"),
@@ -61,7 +50,7 @@
   }
 
   async function request(url, options = {}) {
-    const response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json", ...(options.body ? { "Content-Type": "application/json" } : {}) }, ...options });
+    const response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json", "X-Procurement-Rules-Version": APP_VERSION, ...(options.body ? { "Content-Type": "application/json" } : {}) }, ...options });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
     return result;
@@ -107,8 +96,8 @@
     }
     return response;
   }
-  async function loadLatestProductMaster() {
-    if (state.masterBySku) return state.masterBySku;
+  async function loadLatestProductMaster(force = false) {
+    if (!force && state.masterBySku) return state.masterBySku;
     await authorizeProductMaster();
     const identity = await (await googleFetch("https://openidconnect.googleapis.com/v1/userinfo")).json();
     const identityEmail = String(identity.email || "").toLowerCase();
@@ -119,12 +108,15 @@
     const folderId = String(state.config.fixedSources?.productMasterFolderId || "");
     if (!folderId) throw new Error("尚未設定商品主檔資料夾。");
     const query = `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`;
-    const params = new URLSearchParams({ q: query, fields: "files(id,name,mimeType,modifiedTime,parents)", orderBy: "modifiedTime desc", pageSize: "100", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
-    const files = (await (await googleFetch(`https://www.googleapis.com/drive/v3/files?${params}`)).json()).files || [];
+    const params = new URLSearchParams({ q: query, fields: "nextPageToken,files(id,name,mimeType,modifiedTime,parents)", orderBy: "modifiedTime desc", pageSize: "100", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+    const listing = await (await googleFetch(`https://www.googleapis.com/drive/v3/files?${params}`)).json();
+    if (listing.nextPageToken) throw new Error("主檔資料夾檔案超過查核範圍，請先確認唯一最新版。");
+    const files = listing.files || [];
     const candidates = files.filter((file) => file.mimeType === XLSX_MIME && file.parents?.length === 1 && file.parents[0] === folderId)
       .sort((left, right) => String(right.modifiedTime).localeCompare(String(left.modifiedTime)) || String(right.name).localeCompare(String(left.name), "zh-Hant"));
     if (!candidates.length) throw new Error("商品主檔資料夾中找不到Excel檔案。");
     const selected = candidates[0];
+    if (candidates[1]?.modifiedTime === selected.modifiedTime) throw new Error("主檔資料夾有多份同時更新檔案，請先確認唯一最新版。");
     const buffer = await (await googleFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(selected.id)}?alt=media&supportsAllDrives=true`)).arrayBuffer();
     const workbook = XLSX.read(buffer, { type: "array", cellDates: true, dense: true, nodim: true });
     state.masterBySku = ProcurementPlanningCore.parseProductMasterWorkbook(workbook, XLSX, { fileName: selected.name }).bySku;
@@ -140,57 +132,6 @@
   function select(value, choices, onChange) {
     const control = document.createElement("select"); choices.forEach((choice) => { const option = document.createElement("option"); option.value = choice; option.textContent = choice; control.appendChild(option); }); control.value = value;
     control.addEventListener("change", () => { onChange(control.value); markDirty(); }); return control;
-  }
-  function inferUnitCategory(item) {
-    if (UNIT_CATEGORIES.includes(item.productCategory)) return item.productCategory;
-    const text = `${item.ruleName || ""} ${item.matchText || ""}`;
-    if (/兩用被套/.test(text)) return "兩用被套";
-    if (/薄被套/.test(text)) return "薄被套";
-    if (/床包/.test(text)) return "床包";
-    if (/抱枕套/.test(text)) return "抱枕套";
-    if (/枕套/.test(text)) return "枕套";
-    if (/(枕頭|枕芯)/.test(text)) return "枕頭／枕芯";
-    if (/配件/.test(text)) return "其它配件";
-    return "其它品項";
-  }
-  function inferUnitSize(item, category) {
-    if ((UNIT_SIZES[category] || []).includes(item.sizeOption)) return item.sizeOption;
-    const text = `${item.ruleName || ""} ${item.matchText || ""}`.replace(/[＊*]/g, "×");
-    if (/3\.5尺/.test(text)) return "3.5尺";
-    if (/4\.5×6\.5尺|單人/.test(text)) return "4.5×6.5尺";
-    if (/6×7尺|雙人/.test(text)) return "6×7尺";
-    if (/(?:^|[^\d.])5尺/.test(text)) return "5尺";
-    if (/(?:^|[^\d.])6尺/.test(text)) return "6尺";
-    if (/(?:^|[^\d.])7尺/.test(text)) return "7尺";
-    return UNIT_SIZES[category]?.[0] || "全部規格";
-  }
-  function unitRuleName(category, sizeOption) {
-    if (category === "其它品項") return "其它品項";
-    if (sizeOption === "全部規格") return category;
-    if (category === "薄被套") return `${sizeOption === "4.5×6.5尺" ? "單人" : sizeOption === "6×7尺" ? "雙人" : ""}${category}${sizeOption}`;
-    if (category === "兩用被套") return `${sizeOption === "4.5×6.5尺" ? "單人" : sizeOption === "6×7尺" ? "雙人" : ""}${category}${sizeOption}`;
-    return `${category}${sizeOption === "無尺寸" ? "" : sizeOption}`;
-  }
-  function unitMatchText(category, sizeOption) {
-    if (category === "其它品項") return "";
-    if (["薄被套", "兩用被套"].includes(category) && sizeOption === "4.5×6.5尺") return `單人${category}`;
-    if (["薄被套", "兩用被套"].includes(category) && sizeOption === "6×7尺") return `雙人${category}`;
-    if (["全部規格", "無尺寸", "有尺寸"].includes(sizeOption)) return category;
-    return `${category}|${sizeOption}`;
-  }
-  function synchronizeUnitRule(item) {
-    const productCategory = inferUnitCategory(item);
-    const sizeOption = inferUnitSize(item, productCategory);
-    item.conditionMode = "structured";
-    item.productCategory = productCategory;
-    item.sizeOption = sizeOption;
-    item.ruleName = unitRuleName(productCategory, sizeOption);
-    item.matchText = unitMatchText(productCategory, sizeOption);
-    return item;
-  }
-  function unitScopeLabel(item) {
-    if (item.productCategory === "其它品項") return "未命中特定規格時才套用";
-    return `${item.productCategory}・${item.sizeOption}`;
   }
   function removeButton(callback) { const button = document.createElement("button"); button.type = "button"; button.className = "table-action"; button.textContent = "刪除"; button.addEventListener("click", () => { callback(); markDirty(); render(); }); return button; }
   function ensureFeaturedSuppliers() {
@@ -253,22 +194,101 @@
       fragment.appendChild(row);
     }); elements.suppliers.replaceChildren(fragment);
   }
+  const unitCore = globalThis.ProcurementPlanningCore;
+  let unitPreviews = new WeakMap();
+  let unitBaseline = new WeakMap();
+  function rememberUnitBaseline() { unitBaseline = new WeakMap(); state.rules.purchaseUnits.forEach(item => unitBaseline.set(item, unitSignature(item))); }
+  let unitMasterBusy = false;
+  function unitRecords() { return state.masterBySku ? [...state.masterBySku.values()] : []; }
+  function scopedUnitProducts(item) {
+    return unitRecords().filter(record => unitCore.purchaseUnitSupplierMatches(record.supplier, item.supplier, state.rules.suppliers)).map(unitCore.purchaseUnitProduct);
+  }
+  function unitChoices(values, current, all = "") { return [...new Set([all, ...values.filter(Boolean).sort((a,b) => a.localeCompare(b,"zh-Hant")), current].filter(value => value != null))]; }
+  function unitField(label, control) {
+    const node = document.createElement("label"); node.className = "unit-field";
+    const title = document.createElement("span"); title.textContent = label; node.append(title, control); return node;
+  }
+  function unitAction(text, action) { const button = document.createElement("button"); button.type = "button"; button.className = "secondary-button"; button.textContent = text; button.addEventListener("click", action); return button; }
+  function unitSignature(item) { return JSON.stringify(item); }
+  function verifyUnitPreview(item) {
+    const matched = unitCore.previewPurchaseUnitRule(item, unitRecords(), state.rules.suppliers);
+    if (!matched.length) throw new Error("此規則沒有命中主檔商品，請核對供應商及條件。");
+    const expected = String(item.exactSkus || "").normalize("NFKC").toUpperCase().split(/[|｜、,，\s]+/).filter(Boolean);
+    if (expected.some(sku => !matched.some(product => product.sku === sku))) throw new Error("指定品號有未命中主檔或不符合條件的項目，請先核對。");
+    // Catch equal-priority overlaps, including intersecting ERP exception lists.
+    for (const product of matched) {
+      const record = state.masterBySku.get(product.sku);
+      const conflicts = state.rules.purchaseUnits.filter(other => other !== item && other.enabled !== false && other.conditionMode === "hierarchy-v1"
+        && other.supplier === item.supplier && unitCore.hierarchyUnitPriority(other) === unitCore.hierarchyUnitPriority(item)
+        && unitCore.hierarchyUnitMatches(other, record));
+      if (conflicts.length) throw new Error("品號 " + product.sku + " 同時命中同優先層規則，請先調整條件。");
+    }
+    unitPreviews.set(item, unitSignature(item)); return matched;
+  }
+  async function readUnitMaster() {
+    if (unitMasterBusy || !(await checkRuntimeVersion())) return;
+    unitMasterBusy = true; const status = get("#unit-master-status"); const button = get("#unit-load-master"); button.disabled = true;
+    status.textContent = "正在讀取最新商品主檔…";
+    try {
+      await loadLatestProductMaster(true);
+      unitPreviews = new WeakMap();
+      status.textContent = "已讀取 " + state.masterBySku.size + " 個品號；選單已更新，既有規則與倍數未變更。";
+      renderUnits();
+    } catch (error) { status.textContent = "讀取失敗：" + error.message + "；既有設定與未保存內容保留。"; }
+    finally { unitMasterBusy = false; button.disabled = false; }
+  }
   function renderUnits() {
     const fragment = document.createDocumentFragment();
     state.rules.purchaseUnits.forEach((item, index) => {
-      synchronizeUnitRule(item);
-      const supplierChoices = [...new Set([...(state.rules.suppliers || []).map((supplier) => String(supplier.name || "").trim()).filter(Boolean), item.supplier].filter(Boolean))];
-      const row = document.createElement("tr");
-      const scope = document.createElement("span"); scope.className = "unit-scope-label"; scope.textContent = unitScopeLabel(item);
-      row.append(cell(input("checkbox", item.enabled !== false, (value) => item.enabled = value)),
-        cell(select(item.supplier, supplierChoices, (value) => item.supplier = value)),
-        cell(select(item.productCategory, UNIT_CATEGORIES, (value) => { item.productCategory = value; item.sizeOption = UNIT_SIZES[value][0]; synchronizeUnitRule(item); renderUnits(); })),
-        cell(select(item.sizeOption, UNIT_SIZES[item.productCategory], (value) => { item.sizeOption = value; synchronizeUnitRule(item); renderUnits(); })),
-        cell(input("number", item.quantity ?? "", (value) => item.quantity = value === "" ? null : Number(value), { min: 1, step: 1, placeholder: "停用時可留白" })),
-        cell(scope), cell(removeButton(() => state.rules.purchaseUnits.splice(index, 1))));
-      fragment.appendChild(row);
-    }); elements.units.replaceChildren(fragment);
+      // Rendering must not upgrade legacy matchText, names, conditions or quantities.
+      const layered = item.conditionMode === "hierarchy-v1";
+      const card = document.createElement("article"); card.className = "unit-rule-card";
+      const title = document.createElement("h3"); title.textContent = "規則 " + (index + 1) + (layered ? " · 分層設定" : " · 沿用既有條件"); card.append(title);
+      const fields = document.createElement("div"); fields.className = "unit-rule-fields";
+      const enabled = input("checkbox", item.enabled !== false, value => {
+        if (value && layered) {
+          try { if (!Number.isInteger(item.quantity) || item.quantity < 1) throw new Error("請先填寫正整數採購倍數。"); verifyUnitPreview(item); }
+          catch(error) { item.enabled = false; enabled.checked = false; get("#unit-master-status").textContent = error.message; return; }
+        }
+        item.enabled = value; if(layered && value) unitPreviews.set(item, unitSignature(item));
+      });
+      fields.append(unitField("啟用", enabled));
+      const supplierChoices = [...new Set([...(state.rules.suppliers || []).map(s => s.name), item.supplier])];
+      fields.append(unitField("供應商", select(item.supplier, supplierChoices, value => { item.supplier = value; if(layered) { item.enabled=false; item.productCategory=""; item.seriesOption=""; item.sizeOption="全部規格"; } renderUnits(); })));
+      if (!layered) {
+        const text = document.createElement("p"); text.className = "unit-legacy-conditions";
+        text.textContent = (item.ruleName || "既有規則") + "｜" + (item.productCategory || "原關鍵字條件") + "｜" + (item.sizeOption || item.matchText || "全部規格") + "；條件保持原樣。";
+        fields.append(text);
+      } else {
+        const products = scopedUnitProducts(item);
+        const update = (key,value) => { item[key]=value; item.enabled=false; if(key === "productCategory") { item.seriesOption=""; item.sizeOption="全部規格"; } if(key === "seriesOption") item.sizeOption="全部規格"; item.ruleName=[item.productCategory,item.seriesOption,item.sizeOption].filter(Boolean).join("／") || "新分層規則"; renderUnits(); };
+        const category = select(item.productCategory,unitChoices(products.map(p=>p.category),item.productCategory),value=>update("productCategory",value));
+        category.options[0].textContent="請選擇品類";
+        const selectedCategory = products.filter(p=>p.category===item.productCategory);
+        const series = select(item.seriesOption,unitChoices(selectedCategory.map(p=>p.series),item.seriesOption),value=>update("seriesOption",value)); series.options[0].textContent="全部系列／款式";
+        const sizes = selectedCategory.filter(p=>!item.seriesOption || p.series===item.seriesOption).map(p=>p.size);
+        const size = select(item.sizeOption,unitChoices(sizes,item.sizeOption,"全部規格"),value=>update("sizeOption",value));
+        for (const control of [category,series,size]) control.disabled=!state.masterBySku;
+        fields.append(unitField("品類",category),unitField("系列／款式（選填）",series),unitField("尺寸／包裝規格",size));
+        fields.append(unitField("指定ERP品號（選填）",input("text",item.exactSkus,value=>{item.exactSkus=value;item.enabled=false;enabled.checked=false;},{placeholder:"多筆以逗號分隔"})));
+      }
+      fields.append(unitField("數量／採購倍數",input("number",item.quantity??"",value=>{item.quantity=value===""?null:Number(value);},{min:1,max:10000,step:1,placeholder:"停用時可留白"})));
+      card.append(fields);
+      const actions=document.createElement("div");actions.className="unit-rule-actions";
+      const preview=document.createElement("details"); const summary=document.createElement("summary"); summary.textContent="命中商品預覽"; const content=document.createElement("div");content.className="unit-preview";preview.append(summary,content);
+      actions.append(unitAction("核對命中商品",()=>{
+        try {
+          if(!state.masterBySku)throw new Error("請先讀取商品主檔；讀取不會修改既有規則。");
+          const matched=verifyUnitPreview(item); content.replaceChildren();
+          const total=document.createElement("p");total.textContent="共命中 "+matched.length+" 個品號（含停採／歷史品，原採購狀態不變）；條件、倍數或主檔更新後須重新核對。";content.append(total);
+          for(const product of matched){const line=document.createElement("p");line.textContent=product.sku+"｜"+product.name+"｜"+(product.series||"系列待確認")+"｜"+(product.size||"規格待確認")+(product.corrected?"｜依確認更正歸為毛巾（不修改主檔）":"");content.append(line);}
+          preview.open=true;get("#unit-master-status").textContent="命中核對完成，請確認商品範圍及採購倍數。";
+        }catch(error){get("#unit-master-status").textContent=error.message;}
+      }), removeButton(()=>state.rules.purchaseUnits.splice(index,1)));
+      card.append(actions,preview);fragment.append(card);
+    });elements.units.replaceChildren(fragment);
   }
+
   function renderStores() {
     const fragment = document.createDocumentFragment(); const rules = state.rules.storeInventory.rules || [];
     rules.forEach((item, index) => {
@@ -324,6 +344,13 @@
   async function saveRules() {
     if (!(await checkRuntimeVersion())) return;
     const reason = elements.reason.value.trim(); if (!reason) { elements.saveStatus.textContent = "請填寫本次修改原因。"; elements.reason.focus(); return; }
+    for (const unit of state.rules.purchaseUnits) {
+      if (unit.conditionMode === "hierarchy-v1" && unit.enabled !== false) {
+        if (unitBaseline.get(unit) === unitSignature(unit)) continue;
+        if (unitPreviews.get(unit) !== unitSignature(unit)) { elements.saveStatus.textContent = "分層規則已變更，請重新核對命中商品後再儲存。"; get("#unit-title").focus(); return; }
+        try { verifyUnitPreview(unit); } catch(error) { elements.saveStatus.textContent=error.message; return; }
+      }
+    }
     state.rules.blacklist = elements.blacklist.value.split(/\n/).map((item) => item.trim()).filter(Boolean);
     state.rules.storeInventory.workdayHolidays = elements.holidays.value.split(/\n/).map((item) => item.trim()).filter(Boolean);
     state.rules.storeInventory.arrivalWeekdayByStore = Object.fromEntries(Object.entries(elements.arrivals).map(([code, control]) => [code, Number(control.value)]));
@@ -331,14 +358,14 @@
     elements.save.disabled = true; elements.saveStatus.textContent = "正在儲存新版本…";
     try {
       const result = await request("/api/procurement/rules", { method: "PUT", body: JSON.stringify({ expectedVersion: state.version, changeReason: reason, rules: state.rules }) });
-      state.version = result.version; state.rules = result.rules; state.dirty = false; elements.reason.value = ""; render();
+      state.version = result.version; state.rules = result.rules; rememberUnitBaseline(); state.dirty = false; elements.reason.value = ""; render();
       elements.pageStatus.textContent = `公司共用採購規則v${result.version}・更新者${result.updatedBy}`; elements.saveStatus.textContent = "全部採購規則已儲存。";
     } catch (error) { elements.save.disabled = false; elements.saveStatus.textContent = `儲存失敗：${error.message}`; }
   }
   async function init() {
     try {
       if (!(await checkRuntimeVersion())) return;
-      const [config, payload] = await Promise.all([request("/api/procurement/config"), request("/api/procurement/rules")]); state.config = config; state.version = payload.version; state.rules = payload.rules;
+      const [config, payload] = await Promise.all([request("/api/procurement/config"), request("/api/procurement/rules")]); state.config = config; state.version = payload.version; state.rules = payload.rules; rememberUnitBaseline();
       const roleLabel = { admin: "最高權限", approver: "採購核准者", operator: "採購操作" }[config.role]; elements.account.textContent = `${config.email}・${roleLabel}`;
       if (!config.permissions?.canManageRules) throw new Error("此帳號只有採購操作權，不能管理規則。");
       elements.pageStatus.textContent = `公司共用採購規則v${payload.version}・更新${String(payload.updatedAt).replace("T", " ").slice(0, 19)}・${payload.updatedBy}`; render();
@@ -348,7 +375,8 @@
 
   elements.addSupplier.addEventListener("click", () => { state.rules.suppliers.push({ name: "新供應商", aliases: [], country: "國內", leadDays: 14, reviewDays: 14, automaticPurchase: true, exclusionReason: "" }); markDirty(); render(); });
   elements.addFeaturedSupplier.addEventListener("click", () => { const name = elements.featuredSupplierSelect.value; if (!name) return; ensureFeaturedSuppliers().push(name); markDirty(); renderFeaturedSuppliers(); });
-  elements.addUnit.addEventListener("click", () => { state.rules.purchaseUnits.push({ supplier: state.rules.suppliers?.[0]?.name || "普優瑪寢具有限公司", conditionMode: "structured", productCategory: "床包", sizeOption: "3.5尺", ruleName: "床包3.5尺", matchText: "床包|3.5尺", quantity: null, enabled: false }); markDirty(); render(); });
+  elements.addUnit.addEventListener("click", () => { state.rules.purchaseUnits.push({ supplier: state.rules.suppliers?.[0]?.name || "普優瑪寢具有限公司", conditionMode: "hierarchy-v1", productCategory: "", seriesOption: "", sizeOption: "全部規格", exactSkus: "", ruleName: "新分層規則", quantity: null, enabled: false }); markDirty(); renderUnits(); });
+  get("#unit-load-master").addEventListener("click", readUnitMaster);
   elements.addStore.addEventListener("click", () => { state.rules.storeInventory.rules.push({ name: "新門市規則", enabled: false, scope: "R00、R06", conditionMode: "structured", exactSkus: "", productCategory: "全部", sizeAttribute: "全部", itemTypeKeywords: "", matchText: "", inventoryRole: "可售最低庫存", quantity: 1, priority: 50 }); markDirty(); render(); });
   elements.springFestivalEnabled.addEventListener("change", () => { ensureSpringFestivalRule().enabled = elements.springFestivalEnabled.checked; markDirty(); });
   elements.springFestivalStart.addEventListener("input", () => { ensureSpringFestivalRule().closureStart = elements.springFestivalStart.value; markDirty(); });
@@ -368,10 +396,12 @@
   Object.values(elements.arrivals).forEach((control) => control.addEventListener("change", markDirty));
 
   // Read-only readiness for the shared guide; no calculation or write is performed here.
-  globalThis.CompanyGuidance?.register({ statuses: '#page-status,#save-status,#access-status', resolve() {
+  globalThis.CompanyGuidance?.register({ statuses: '#page-status,#save-status,#access-status,#unit-master-status', resolve() {
     const S=globalThis.CompanyGuidance.step;
     if (state.config && !state.config.permissions?.canManageRules) return S('目前帳號無規則管理權限', '請查看權限訊息；需要修改時由有權限的同仁處理。', '#page-status');
     if (!state.config || !state.rules) return S('先確認規則與權限', '請查看公司規則載入訊息；載入失敗不使用舊規則。', '#page-status');
+    if (unitMasterBusy) return S('正在讀取商品主檔', '請查看採購單位區的讀取進度；原規則不變。', '#unit-master-status');
+    if (state.rules.purchaseUnits.some(unit => unit.conditionMode === 'hierarchy-v1' && unit.enabled !== false && unitBaseline.get(unit) !== unitSignature(unit) && unitPreviews.get(unit) !== unitSignature(unit))) return S('先核對分層規則命中商品', '條件或倍數已變更；請回採購單位區核對命中商品，再填原因儲存。', '#unit-title');
     if (state.dirty) return S('核對修改並填寫原因', '確認供應商、採購或庫存規則後，填原因再自行儲存；指引不會變更權限。', '#change-reason');
     return S('查看採購規則', '沒有尚未儲存的規則變更；請依需要選擇功能區，權限與通知只供最高權限使用。', '#supplier-title');
   }});
