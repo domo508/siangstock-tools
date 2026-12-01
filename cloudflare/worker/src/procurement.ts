@@ -499,7 +499,7 @@ async function procurementRules(request: Request, env: ProcurementEnv): Promise<
 async function saveProcurementRules(request: Request, env: ProcurementEnv): Promise<Response> {
   requireSameOrigin(request, env);
   const { email } = await verifyApprover(request, env);
-  if (request.headers.get("X-Procurement-Rules-Version") !== "20261130-sku-keyword-r1") throw new RequestValidationError("採購規則管理已有新版，請重新載入最新版。", 409);
+  if (request.headers.get("X-Procurement-Rules-Version") !== "20261201-transfer-occupied-r1") throw new RequestValidationError("採購規則管理已有新版，請重新載入最新版。", 409);
   const input = await body(request);
   const expectedVersion = Number(input.expectedVersion);
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new RequestValidationError("規則版本格式錯誤。");

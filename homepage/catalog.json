@@ -1,5 +1,5 @@
 {
-  "version": "20261201-cross-month-entry-r3",
+  "version": "20261201-occupied-entry-r1",
   "departments": [
     {
       "id": "admin",
@@ -87,7 +87,7 @@
       "collaborators": [
         "store"
       ],
-      "href": "/store-transfer/?deploy=20261130-sku-keyword-r1",
+      "href": "/store-transfer/?deploy=20261201-transfer-occupied-r1",
       "status": "立即使用",
       "description": "商控建立補貨建議，門市確認後送交核准，產生各店 ERP 調撥檔。",
       "data": "本機運算・共用批次"

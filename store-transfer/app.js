@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261130-sku-keyword-r1";
+  const APP_VERSION = "20261201-transfer-occupied-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -24,10 +24,11 @@
     if (state.runtimeOutdated) return false;
     try {
       const response = await fetch(`version.json?check=${Date.now()}`, { cache: "no-store", credentials: "same-origin" });
-      if (!response.ok) return true;
+      if (!response.ok) throw new Error("版本資訊暫時無法確認");
       const manifest = await response.json();
       const latestVersion = String(manifest?.version || "").trim();
-      if (!latestVersion || latestVersion === APP_VERSION) return true;
+      if (!latestVersion) throw new Error("版本資訊不完整");
+      if (latestVersion === APP_VERSION) return true;
       state.runtimeOutdated = true;
       state.latestRuntimeVersion = latestVersion;
       showRuntimeWarning();
@@ -35,7 +36,8 @@
       $("hq-status").textContent = "已有新版工具，本分頁已停止操作；請按上方「重新載入最新版」。";
       return false;
     } catch (_) {
-      return true;
+      $("hq-status").textContent = "目前無法確認工具版本，已暫停關鍵操作；請確認連線後重試，未保存內容仍保留。";
+      return false;
     }
   }
 
@@ -243,9 +245,9 @@
   }
 
   function updateReady() {
-    const ready = Boolean(state.files.master && state.files.marketing && $("inventory-file").files.length && $("sales-files").files.length && $("transfer-file").files.length);
+    const ready = Boolean(state.files.master && state.files.marketing && $("inventory-file").files.length && $("sales-files").files.length && $("transfer-file").files.length && state.occupiedUI?.ready());
     $("calculate-button").disabled = !ready;
-    $("hq-status").textContent = ready ? "資料已備妥，可以開始本機檢核與計算。" : "請先備妥兩項固定來源及三類本次資料。";
+    $("hq-status").textContent = ready ? "資料已備妥，可以開始本機檢核與計算。" : "請先備妥兩項固定來源及四類本次資料，並完成佔用核對。";
   }
 
   function updateFile(event) {
@@ -255,6 +257,7 @@
     if (input.id === "master-file") state.files.master = input.files[0] || null;
     if (input.id === "marketing-file") state.files.marketing = input.files[0] || null;
     if ($("use-activity-plan").checked) { state.calculation = null; $("calculation-results").hidden = true; $("activity-prior-reconciled").checked = false; }
+    if (["master-file","marketing-file","inventory-file","sales-files","transfer-file","occupied-file"].includes(input.id)) state.occupiedUI?.invalidate();
     updateReady();
   }
 
@@ -414,6 +417,7 @@
       displayGap: row.displayGap, dailySales: row.newProductProjectionDaily ?? row.dailySales, systemSellThroughDate: row.systemSellThroughDate,
       systemDecisionReason: row.systemDecisionReason,
       decisionSnapshot: {
+        ...(row.occupiedBasisVersion===1?{occupiedBasisVersion:1,occupiedSnapshotDate:row.occupiedSnapshotDate,occupiedQuantity:row.occupiedQuantity,hqOccupiedQuantity:row.hqOccupiedQuantity}:{}),
         ...(row.newProductProjectionBasis?{newProductProjectionBasis:row.newProductProjectionBasis}:{}),
         ...(row.activityDemandSchedule ? {activityDemandSchedule:row.activityDemandSchedule,activityAdditionalQuantity:row.activityAdditionalQuantity || 0} : {}),
         localSales42: row.localSales42, b3Sales42: row.b3Sales42,
@@ -499,6 +503,7 @@
   }
 
   function buildCollaborationPayload(stores) {
+    state.occupiedUI.basis();
     if (state.calculation?.calculationMode !== "comparison" || !state.formalCalculation) throw new Error("請先以A/B測試比對模式產生建議。");
     const formalByKey = new Map(state.formalCalculation.rows.map((row) => [`${row.storeCode}|${row.sku}`, row]));
     const comparisonReports = stores.map((storeCode) => {
@@ -572,6 +577,7 @@
   }
   async function loadGoogleSources() {
     if (!state.googleReady) throw new Error("請先完成公司 Google 授權。");
+    state.occupiedUI?.invalidate();
     const button = $("auto-source-button");
     button.disabled = true; button.classList.add("is-loading");
     $("auto-source-label").textContent = "正在唯讀取得…";
@@ -986,9 +992,9 @@
     const id = detailId(`calculation-${kind}`, row);
     if (kind === "shortage") return `<tr data-store-row data-store="${escapeHtml(row.storeCode)}" data-sku="${escapeHtml(row.sku)}"><td>${row.storeCode}</td><td>${escapeHtml(row.sku)}</td><td>${escapeHtml(row.productName)}</td><td>${row.demandQuantity}</td><td>${row.allocatedQuantity}</td><td>${row.unfilledQuantity}</td><td>${escapeHtml(row.reason)}</td><td>${escapeHtml(row.followUpStatus || "待回拋主採購")}</td></tr>`;
     const start = `<tr data-store-row data-store="${escapeHtml(row.storeCode)}" data-sku="${escapeHtml(row.sku)}"${allocation}><td class="decision-toggle-cell" data-label="判斷依據">${detailButton(id)}</td><td data-label="門市">${row.storeCode}</td>`;
-    if (kind === "special") return `${start}<td data-label="品項">${itemIdentity(row)}</td><td data-label="系統建議" class="decision-quantity">${row.suggestedQuantity}</td><td data-label="建議後">${escapeHtml(row.systemSellThroughDate)}</td></tr>${detailRow(id, 5, [evidence("近42天現場銷售", `${row.localSales42}件`), evidence("現有實體庫存", `${row.physicalInventory}件`), evidence("待發貨／在途", `${row.pendingSubmittedQuantity}／${row.inTransitQuantity}件`), evidence("系統判斷", row.ruleSummary, true)].join(""))}`;
+    if (kind === "special") return `${start}<td data-label="品項">${itemIdentity(row)}</td><td data-label="系統建議" class="decision-quantity">${row.suggestedQuantity}</td><td data-label="建議後">${escapeHtml(row.systemSellThroughDate)}</td></tr>${detailRow(id, 5, [evidence("近42天現場銷售", `${row.localSales42}件`), evidence("現有實體庫存", `${row.physicalInventory}件`), ...(row.occupiedBasisVersion===1?[evidence("已確認佔用／總倉佔用",`${row.occupiedQuantity}／${row.hqOccupiedQuantity}件（已扣除）`)]:[]), evidence("待發貨／在途", `${row.pendingSubmittedQuantity}／${row.inTransitQuantity}件`), evidence("系統判斷", row.ruleSummary, true)].join(""))}`;
     if (kind === "consumable") return `${start}<td data-label="品項">${itemIdentity(row)}</td><td data-label="系統建議" class="decision-quantity">${row.suggestedQuantity / 100}箱／${row.suggestedQuantity}個</td><td data-label="建議後">${escapeHtml(row.systemSellThroughDate)}</td></tr>${detailRow(id, 5, [evidence("現有實體庫存", `${row.physicalInventory}個`), evidence("待發貨／在途", `${row.pendingSubmittedQuantity}／${row.inTransitQuantity}個`), evidence("週均耗用", `${row.averageWeeklyUsage.toFixed(1)}個`), evidence("系統判斷", row.ruleSummary, true)].join(""))}`;
-    return `${start}<td data-label="品項">${itemIdentity(row)}</td><td data-label="系統建議" class="decision-quantity">${row.suggestedQuantity}</td><td data-label="建議後">${escapeHtml(row.systemSellThroughDate)}</td><td data-label="到貨風險"><span class="risk-label ${row.preArrivalStockoutRisk ? "warn" : "safe"}">${row.preArrivalStockoutRisk ? "有缺貨空窗" : "可支撐到店"}</span></td></tr>${detailRow(id, 6, [evidence(row.salesBasisVersion === 2 ? "近42天現場／納入補貨的總倉配貨" : "近42天現場／B3銷售", `${row.localSales42}／${row.salesBasisVersion === 2 ? row.warehouseDemandSales42 : row.b3Sales42}件`), evidence("現有實體庫存", `${row.physicalInventory}件`), evidence("待發貨／在途", `${row.pendingSubmittedQuantity}／${row.inTransitQuantity}件`), evidence("目標／不可售展示", `${Number(row.targetQuantity).toFixed(1)}／${row.displayQuantity}件`), evidence("本批／下一輪到店", `${row.currentArrivalDate}／${row.nextArrivalDate}`), evidence("系統判斷", row.ruleSummary, true)].join(""))}`;
+    return `${start}<td data-label="品項">${itemIdentity(row)}</td><td data-label="系統建議" class="decision-quantity">${row.suggestedQuantity}</td><td data-label="建議後">${escapeHtml(row.systemSellThroughDate)}</td><td data-label="到貨風險"><span class="risk-label ${row.preArrivalStockoutRisk ? "warn" : "safe"}">${row.preArrivalStockoutRisk ? "有缺貨空窗" : "可支撐到店"}</span></td></tr>${detailRow(id, 6, [evidence(row.salesBasisVersion === 2 ? "近42天現場／納入補貨的總倉配貨" : "近42天現場／B3銷售", `${row.localSales42}／${row.salesBasisVersion === 2 ? row.warehouseDemandSales42 : row.b3Sales42}件`), evidence("現有實體庫存", `${row.physicalInventory}件`), ...(row.occupiedBasisVersion===1?[evidence("已確認佔用／總倉佔用",`${row.occupiedQuantity}／${row.hqOccupiedQuantity}件（已扣除）`)]:[]), evidence("待發貨／在途", `${row.pendingSubmittedQuantity}／${row.inTransitQuantity}件`), evidence("目標／不可售展示", `${Number(row.targetQuantity).toFixed(1)}／${row.displayQuantity}件`), evidence("本批／下一輪到店", `${row.currentArrivalDate}／${row.nextArrivalDate}`), evidence("系統判斷", row.ruleSummary, true)].join(""))}`;
   }
 
   function renderB3Audit(calculation) {
@@ -1012,6 +1018,7 @@
   }
   async function calculate() {
     if (!(await checkRuntimeVersion())) return;
+    const occupiedBasis = state.occupiedUI.basis();
     const stores = selectedStores(); if (!stores.length) throw new Error("請至少勾選一間門市。");
     beginCalculationPreview();
     $("calculate-button").disabled = true; $("hq-status").textContent = "正在本機讀取與計算，檔案不會上傳…";
@@ -1063,13 +1070,16 @@
         $("activity-inbound-dates").innerHTML=pending.map(d=>`<label><span>既有調撥 ${escapeHtml(d)} 確認預計到店日（另加2日緩衝）</span><input type="date" data-inbound-document="${escapeHtml(d)}" value="${escapeHtml(activityInboundDates[d] || "")}"></label>`).join("");
         if(pending.some(d=>!activityInboundDates[d])) throw new Error("請先在活動卡片確認既有調撥到店日，再重新計算；不能把未知到貨視為已可供應。");
       }
+      state.occupiedUI.basis(); // Sources must still match before any calculation-side observation.
       const newProducts = await api("/new-products/calculation");
       const observedContext=globalThis.NewProductAllocation.context(newProducts,inventory,stores);
       if(mode==='formal' && observedContext.hasStock.size){
         const observed=[...observedContext.hasStock].filter(sku=>observedContext.registry.has(sku)&&!observedContext.registry.get(sku).first_stock_date);
         if(observed.length) await newProductObserve(observed,$("proposal-date").value);
       }
+      state.occupiedUI.basis();
       const calculationInput = {
+        occupiedBasis, requireOccupied:true,
         newProducts,
         activityPlan,activityInventoryDate:$("activity-inventory-date").value,activityInboundDates,
         storeCodes: stores,
@@ -1140,11 +1150,12 @@
       applyStoreFilter("calculation", state.calculationStore);
       const ignoredNotice = transfer.ignoredRows?.length ? ` 已略過${transfer.ignoredRows.length}筆兩端皆不屬於總倉或既有門市的資料。` : "";
       $("hq-status").textContent = (mode === "comparison" ? "A/B測試比對完成；可下載差異表，或發布為四人協作批次，此時尚不會通知門市。" : state.calculation.rows.length ? "計算完成，請先檢查四類結果，再建立門市確認批次。" : "本週沒有可建立批次的調撥項目；缺貨與提袋快照仍已完成記錄。") + ignoredNotice;
-    } finally { $("calculate-button").disabled = false; }
+    } finally { $("calculate-button").disabled = !state.occupiedUI.ready(); }
   }
 
   async function publish() {
     if (!state.calculation) return;
+    state.occupiedUI.basis();
     const calculatedActivity=Object.values(state.calculation.scheduleByStore).find(s=>s.activityPlanId);
     const selectedActivity=await currentActivityPlan();
     if(!state.calculation || !!selectedActivity !== !!calculatedActivity || (calculatedActivity && (selectedActivity.id!==calculatedActivity.activityPlanId || selectedActivity.revision!==calculatedActivity.activityPlanRevision))) throw new Error("活動設定已改變，請重新計算後建立批次。");
@@ -1160,6 +1171,8 @@
         try { await authorizeGoogle(); }
         catch (error) { notificationAuthorizationError = error.message; }
       }
+      state.occupiedUI.basis();
+      if (!state.calculation) throw new Error("來源已改變，請重新計算後建立批次。");
       const id = `TR-${weekKey}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       $("hq-status").textContent = "正在建立正式批次；大型缺貨清單會以精簡格式安全寫入…";
       await api("/batches", { method: "POST", body: { performanceSnapshot:state.calculation.performanceSnapshot || null, id, weekKey, proposalDate, responseDueAt: new Date(localLock).toISOString(), lockAt: new Date(localLock).toISOString(), newProductReconfirmed:$("new-product-reconfirmed").checked, newProductClaims: state.calculation.newProductClaims || [], items: compactBatchItems(state.calculation.rows), shortages: compactBatchShortages(state.calculation.shortageRows), manualItemFacts: compactManualItemFacts(state.calculation.manualItemFacts), manualItemCatalog: compactManualItemCatalog(state.calculation.manualItemCatalog), arrivalSchedule: state.calculation.scheduleByStore, activityReconciled:$("activity-prior-reconciled").checked } });
@@ -1173,7 +1186,7 @@
       }
       $("hq-status").textContent = `已建立批次${id}${notificationText}；同週舊的未完成批次已改為僅供查閱，門市重新登入即可看到新版確認清單。`;
       $("calculation-results").hidden = true; state.calculation = null; await loadBatches(); state.performanceUI?.refresh();
-    } finally { $("publish-button").disabled = false; }
+    } finally { $("publish-button").disabled = !state.calculation || !state.occupiedUI.ready(); }
   }
 
   function collaborationTypeLabel(type) {
@@ -2098,10 +2111,27 @@
   document.querySelectorAll('.performance-source input').forEach(field=>field.addEventListener('change',()=>{
     if(state.calculation){state.calculation=null;state.formalCalculation=null;$('calculation-results').hidden=true;$('hq-status').textContent='成效來源日期已變更，請重新產生建議；已保存的批次不受影響。';}
   }));
+  const occupiedFileIds=new WeakMap();let occupiedFileSequence=0;
+  const occupiedFileId=file=>{if(!file)return 0;if(!occupiedFileIds.has(file))occupiedFileIds.set(file,++occupiedFileSequence);return occupiedFileIds.get(file);};
+  state.occupiedUI = globalThis.StoreTransferOccupiedUI.mount({
+    checkVersion:checkRuntimeVersion, stores:selectedStores, proposalDate:()=>$("proposal-date").value,
+    contextKey:()=>[...["inventory-file","transfer-file","occupied-file","master-file","sales-files"].map(id=>[...$(id).files].map(occupiedFileId)),[occupiedFileId(state.files.master),occupiedFileId(state.files.marketing)],selectedStores(),$("proposal-date").value,$("occupied-date").value,$("occupied-scope").checked],
+    async loadContext(){
+      const inventoryFile=$("inventory-file").files[0],transferFile=$("transfer-file").files[0];
+      if(!inventoryFile||!transferFile)throw Error("請先選擇同時點實際庫存及期間調撥單。");
+      // Read both with the existing production parser; an ambiguous inventory
+      // file must not become an accepted occupation baseline.
+      parser.parseInventoryWorkbook(await workbook(inventoryFile),inputXlsx,{fileName:inventoryFile.name});
+      return {transfer:parser.parseTransferWorkbook(await workbook(transferFile),inputXlsx,{fileName:transferFile.name})};
+    },
+    invalidateCalculation(){state.calculation=null;state.formalCalculation=null;$("calculation-results").hidden=true;$("publish-button").disabled=true;updateReady();},onReady:updateReady
+  });
+  ["occupied-date","occupied-scope","proposal-date","lock-at"].forEach(id=>$(id).addEventListener("change",()=>state.occupiedUI.invalidate()));
+  $("store-options").addEventListener("change",()=>state.occupiedUI.invalidate());
   start();
 
   // Read-only readiness for the shared guide; no calculation or write is performed here.
-  globalThis.CompanyGuidance?.register({ statuses: '#supervisor-new-status,#supervisor-status,#performance-status,#performance-import-status,#performance-auto-status,#hq-status,#source-status,#activity-plan-status,#activity-save-status,#display-exception-dialog-status,#display-exception-page-status,#batch-detail [role="status"],#collaboration-detail [role="status"]', resolve() {
+  globalThis.CompanyGuidance?.register({ statuses: '#occupied-status,#supervisor-new-status,#supervisor-status,#performance-status,#performance-import-status,#performance-auto-status,#hq-status,#source-status,#activity-plan-status,#activity-save-status,#display-exception-dialog-status,#display-exception-page-status,#batch-detail [role="status"],#collaboration-detail [role="status"]', resolve() {
     const S=globalThis.CompanyGuidance.step;
     if (!state.config) return S('先確認公司帳號', '正在取得角色與可查看門市；失敗時請看帳號訊息。', '#account-badge');
     if(state.config.role==='supervisor'&&document.activeElement?.closest('#supervisor-new-products'))return S('唯讀查看區域新品首配','可切換區域／單店查看建議、確認、首次核定與待配狀態；不需再次確認或核准。','#supervisor-new-store');
@@ -2118,6 +2148,7 @@
     if(document.activeElement?.closest('#new-candidate-panel'))return S('確認下採前新品候選','先更新候選，再勾選確認待上市或一般商品；不建立採購單與首配量。','#new-candidate-summary');
     if (!state.files.master || !state.files.marketing) return S('下一步：取得兩項固定來源', '完成公司 Google 授權再自動取得；也可依原流程手動備援。', '#fixed-source-title');
     for(const id of ['inventory-file','sales-files','transfer-file']) if (!$(id).files.length) return S('下一步：備妥本次必要資料', '請依卡片說明提供最新庫存、近12週銷售及期間調撥單。', '#'+id);
+    if(!state.occupiedUI.ready()) return S('下一步：核對本週佔用明細','請備妥總倉與本次門市來源，確認用途與重複訂單；完成後再自行計算。','#occupied-status');
     return S('下一步：產生本週調撥建議', '確認門市、模式及日期後，再按原本的產生建議按鈕。', '#calculate-button');
   }});
 })();

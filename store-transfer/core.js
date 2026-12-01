@@ -740,6 +740,8 @@
   function buildSuggestions(input) {
     const stores = input.storeCodes || STORE_ORDER;
     const proposalDate = input.proposalDate || input.sales.reduce((max, report) => report.maxDate > max ? report.maxDate : max, "");
+    const occupiedBasis = input.occupiedBasis ? globalThis.OccupiedInventory?.validateBasis(input.occupiedBasis, stores, proposalDate) : null;
+    if ((input.requireOccupied || input.occupiedBasis) && !occupiedBasis) throw new Error("請先匯入並確認佔用明細，不會將缺資料當作0。");
     const scheduleByStore = Object.fromEntries(stores.map((store) => [store, storeSchedule(proposalDate, store, input.storeInventory || {}, input.approvalDate || "")]));
     const masterBySku = input.master.bySku;
     const activity = input.activityPlan ? (() => {
@@ -768,6 +770,14 @@
     };
     const inventory = new Map();
     for (const row of input.inventory.records) inventory.set(`${row.warehouseCode}|${row.sku}`, (inventory.get(`${row.warehouseCode}|${row.sku}`) || 0) + row.quantity);
+    const physicalByKey = new Map(inventory), occupiedByKey = new Map();
+    for (const row of occupiedBasis?.reservations || []) {
+      const k = `${row.warehouseCode}|${row.sku}`;
+      occupiedByKey.set(k,row.quantity); inventory.set(k,(inventory.get(k)||0)-row.quantity);
+    }
+    // Signed net stock retains customer debt above physical stock. A zero clamp
+    // here would silently drop the unfulfilled portion of confirmed orders.
+    const netStock = k => occupiedBasis ? (inventory.get(k)||0) : Math.max(0,inventory.get(k)||0);
     const { primarySales, matchedTakeSales, b3PendingRows, newSalesBasis, representedOrderItems, eligibleWarehouseRows, sales } = salesEvidence(input.sales);
     const matchedKuanmuB3 = matchedTakeSales.filter((row) => STORE_COMPANY[row.warehouseCode] === "寬沐");
     const rowCost = (row) => Number(row.purchaseCostAmount || row.storeCostAmount || row.registeredWarehouseCostAmount || 0)
@@ -898,10 +908,10 @@
           const displayProtection = sStockProtection(hqAvailableForDisplay, Math.max(0, hqUsage14.get(sku) || 0), Math.max(0, hqUsage42.get(sku) || 0), Math.max(0, hqUsage84.get(sku) || 0));
           if (displayProtection.releasable === 0) { display = 0; displaySuppressedReason = "S品總倉無可釋出量，本次停用展示需求"; }
         }
-        const physicalInventory = Math.max(0, inventory.get(key) || 0);
+        const physicalInventory = netStock(key);
         const pendingSubmittedQuantity = Math.max(0, submittedInbound.get(key) || 0);
         const inTransitQuantity = Math.max(0, inTransitInbound.get(key) || 0);
-        let current = Math.max(0, physicalInventory + includedInbound(key)), activityTimeline = null;
+        let current = occupiedBasis ? physicalInventory + includedInbound(key) : Math.max(0, physicalInventory + includedInbound(key)), activityTimeline = null;
         if (activityApplies) {
           let timely = 0; const inbound=[];
           for (const t of input.transfer.records.filter(t => t.destinationWarehouseCode === store && t.sku === sku && ["提交","發貨審核"].includes(t.status))) {
@@ -911,8 +921,16 @@
             // Only confirmed stock usable before this batch can support opening.
             if (globalThis.StoreTransferActivity.add(d, 2) <= activity.timing.usableDate) timely += Number(t.quantity || 0);
           }
-          current = Math.max(0, physicalInventory + timely);
-          activityTimeline = activity.timeline(store,sku,globalThis.StoreTransferActivity.add(input.activityInventoryDate,1),physicalInventory,display,inbound,daily);
+          current = occupiedBasis ? physicalInventory + timely : Math.max(0, physicalInventory + timely);
+          if (occupiedBasis && physicalInventory < 0) {
+            let debt = -physicalInventory;
+            const adjusted = inbound.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(t=>{
+              const used = globalThis.StoreTransferActivity.add(t.date,2)<=activity.timing.usableDate ? Math.min(debt,t.quantity) : 0;
+              debt-=used; return {...t,quantity:t.quantity-used};
+            });
+            activityTimeline = activity.timeline(store,sku,globalThis.StoreTransferActivity.add(input.activityInventoryDate,1),0,display,adjusted,daily);
+            activityTimeline.need += debt;
+          } else activityTimeline = activity.timeline(store,sku,globalThis.StoreTransferActivity.add(input.activityInventoryDate,1),physicalInventory,display,inbound,daily);
         }
         const displayGap = Math.max(0, display - current);
         const sellable = Math.max(0, current - display);
@@ -939,7 +957,7 @@
           ...(activityApplies ? {activityPlanId:activity.planId,activityPlanRevision:activity.revision,activityEvidence,activityDemandIncrease:Math.max(0,target-daily*schedule.coverageDays),activityDemandSchedule:Array.from({length:Math.max(0,daysBetween(activity.timing.usableDate,activity.timing.protectionEnd)+1)},(_,i)=>{const d=globalThis.StoreTransferActivity.add(activity.timing.usableDate,i);return [d,activity.demand(store,sku,d,d,daily),i===0?0:activityTimeline.inbound.filter(t=>globalThis.StoreTransferActivity.add(t.date,2)===d).reduce((s,t)=>s+t.quantity,0)];})} : {}),
           systemSellThroughDate: projectedSellThroughDate(schedule.currentArrivalDate, Math.max(0, sellable - daily * schedule.preArrivalDays), Math.max(0, need - displayGap), daily),
           isSellThroughStop: Boolean(master.sellThroughStop),
-          ruleSummary: [newProductContext?.facts.get(`${store}|${sku}`)?.first_stock_date ? "新品觀察期依實際銷售逐週更新，前14天保留相似品參考" : "", newSalesBasis ? `近42天補貨判斷${replenishmentSales42}件（現場${local42}＋符合備註規則總倉配貨${Math.max(0,warehouseDemand.get(key) || 0)}）；備註開頭@不納入` : "", activityEvidence, itemType === "special_stock" ? `${singleDuvetType(master)}／${materialName(master)}前2名花色；建議維持1件，非必要調撥` : `${tier}；保護${schedule.coverageDays}天至${schedule.nextArrivalDate}`, displayGap ? `展示缺口${displayGap}件另補` : "", rule?.note, displaySuppressedReason, pendingSubmittedQuantity ? `${calculationMode === "comparison" ? "A/B測試排除待發貨" : "待發貨"}${pendingSubmittedQuantity}件` : "", inTransitQuantity ? `發貨在途${inTransitQuantity}件` : "", daily > 0 && sellable < daily * schedule.preArrivalDays ? `本批${schedule.currentArrivalDate}到店前有缺貨風險` : ""].filter(Boolean).join("；")
+          ruleSummary: [newProductContext?.facts.get(`${store}|${sku}`)?.first_stock_date ? "新品觀察期依實際銷售逐週更新，前14天保留相似品參考" : "", newSalesBasis ? `近42天補貨判斷${replenishmentSales42}件（現場${local42}＋符合備註規則總倉配貨${Math.max(0,warehouseDemand.get(key) || 0)}）；備註開頭@不納入` : "", activityEvidence, itemType === "special_stock" ? `${singleDuvetType(master)}／${materialName(master)}前2名花色；建議維持1件，非必要調撥` : `${tier}；保護${schedule.coverageDays}天至${schedule.nextArrivalDate}`, displayGap ? (occupiedBasis ? `不可用庫存／展示缺口${displayGap}件另補（含確認佔用）` : `展示缺口${displayGap}件另補`) : "", rule?.note, displaySuppressedReason, pendingSubmittedQuantity ? `${calculationMode === "comparison" ? "A/B測試排除待發貨" : "待發貨"}${pendingSubmittedQuantity}件` : "", inTransitQuantity ? `發貨在途${inTransitQuantity}件` : "", daily > 0 && sellable < daily * schedule.preArrivalDays ? `本批${schedule.currentArrivalDate}到店前有缺貨風險` : ""].filter(Boolean).join("；")
         };
         if (!needsBySku.has(sku)) needsBySku.set(sku, []); needsBySku.get(sku).push(row);
       }
@@ -1039,10 +1057,10 @@
             const age = daysBetween(row.date, latest);
             return age >= 0 && age < 21 ? sum + Math.max(0, Number(row.deductQuantity || row.quantity || 0)) : sum;
           }, 0);
-          const physicalInventory = Math.max(0, inventory.get(key) || 0);
+          const physicalInventory = netStock(key);
           const pendingSubmittedQuantity = Math.max(0, submittedInbound.get(key) || 0);
           const inTransitQuantity = Math.max(0, inTransitInbound.get(key) || 0);
-          const current = Math.max(0, physicalInventory + includedInbound(key));
+          const current = occupiedBasis ? physicalInventory + includedInbound(key) : Math.max(0, physicalInventory + includedInbound(key));
           const dailyUsage = recentUsage / 21;
           const usageForecast = recentUsage > 0 ? Math.ceil(dailyUsage * effectiveDays) : 0;
           const stats = scopedStoreOrderStats(activity, storeOrderStats.get(storeCode), masterBySku);
@@ -1052,7 +1070,8 @@
           const preArrivalQualification = forecastQualifiedGifts(activity, stats, preArrivalDays);
           const preArrivalUse = Math.max(Math.ceil(dailyUsage * preArrivalDays), preArrivalQualification.forecastGifts || 0);
           const projectedAtArrival = Math.max(0, current - preArrivalUse);
-          return { storeCode, current, physicalInventory, pendingSubmittedQuantity, inTransitQuantity, projectedAtArrival, preArrivalUse, recentUsage, rawNeed: effectiveDays > 0 ? Math.max(0, target - projectedAtArrival) : 0, target, usageForecast, qualification, stats, effectiveDays, currentArrivalDate: schedule.currentArrivalDate, protectionEnd };
+          const occupiedDebt = occupiedBasis ? Math.max(0,-current) : 0;
+          return { storeCode, current, physicalInventory, pendingSubmittedQuantity, inTransitQuantity, projectedAtArrival, preArrivalUse, recentUsage, rawNeed: effectiveDays > 0 ? Math.max(0, target - projectedAtArrival) + occupiedDebt : 0, target, usageForecast, qualification, stats, effectiveDays, currentArrivalDate: schedule.currentArrivalDate, protectionEnd };
         });
         const totalNeed = candidates.reduce((sum, row) => sum + row.rawNeed, 0);
         const openCandidates = candidates.filter((row) => row.rawNeed > 0);
@@ -1098,7 +1117,7 @@
         const matching = history.filter((row) => (row.store_code || row.storeCode) === storeCode && (row.sku || "") === sku && (row.snapshot_date || row.snapshotDate) < latest)
           .sort((a, b) => String(b.snapshot_date || b.snapshotDate).localeCompare(String(a.snapshot_date || a.snapshotDate)));
         const previous = matching[0];
-        const currentQuantity = Math.max(0, Number(inventory.get(`${storeCode}|${sku}`) || 0));
+        const currentQuantity = Math.max(0, Number(physicalByKey.get(`${storeCode}|${sku}`) || 0));
         let inbound = 0, outbound = 0, weeklyConsumption = null, trusted = false;
         if (previous) {
           const previousDate = previous.snapshot_date || previous.snapshotDate;
@@ -1120,7 +1139,7 @@
         const transferKey = `${storeCode}|${sku}`;
         const pendingSubmittedQuantity = Math.max(0, submittedInbound.get(transferKey) || 0);
         const inTransitQuantity = Math.max(0, inTransitInbound.get(transferKey) || 0);
-        const projectedCurrent = currentQuantity + includedInbound(transferKey);
+        const projectedCurrent = currentQuantity - (occupiedByKey.get(transferKey)||0) + includedInbound(transferKey);
         consumableSnapshots.push({ storeCode, sku, snapshotDate: latest, currentQuantity, inboundQuantity: inbound, outboundQuantity: outbound, weeklyConsumption, trusted });
         if (isTransferExcluded(sku, storeCode)) continue;
         if (averageWeeklyUsage == null) continue;
@@ -1202,7 +1221,7 @@
         const displayProtection = sStockProtection(hqAvailableForDisplay, Math.max(0, hqUsage14.get(sku) || 0), Math.max(0, hqUsage42.get(sku) || 0), Math.max(0, hqUsage84.get(sku) || 0));
         if (displayProtection.releasable === 0) { displayQuantity = 0; displaySuppressedReason = "S品總倉無可釋出量，本次停用展示需求"; }
       }
-      const physicalInventory = Math.max(0, inventory.get(compoundKey) || 0);
+      const physicalInventory = netStock(compoundKey);
       const inTransitQuantity = Math.max(0, inTransitInbound.get(compoundKey) || 0);
       const baseSellableQuantity = Math.max(0, physicalInventory + inTransitQuantity - displayQuantity - demandDaily(storeCode,sku,replenishmentSales42) * (schedule?.preArrivalDays || 0));
       return {
@@ -1245,10 +1264,10 @@
         const protection = sStockProtection(hqAvailableForDisplay, Math.max(0, hqUsage14.get(sku) || 0), Math.max(0, hqUsage42.get(sku) || 0), Math.max(0, hqUsage84.get(sku) || 0));
         if (protection.releasable === 0) displayQuantity = 0;
       }
-      const physicalInventory = Math.max(0, inventory.get(compoundKey) || 0);
+      const physicalInventory = netStock(compoundKey);
       const pending = Math.max(0, submittedInbound.get(compoundKey) || 0);
       const inTransit = Math.max(0, inTransitInbound.get(compoundKey) || 0);
-      const current = Math.max(0, physicalInventory + includedInbound(compoundKey));
+      const current = occupiedBasis ? physicalInventory + includedInbound(compoundKey) : Math.max(0, physicalInventory + includedInbound(compoundKey));
       const dailyUsage = demandDaily(storeCode,sku,replenishmentSales42);
       const displayGap = Math.max(0, displayQuantity - current);
       const baseQuantity = Math.max(0, current - displayQuantity - dailyUsage * (schedule?.preArrivalDays || 0));
@@ -1300,7 +1319,34 @@
       }).filter(([, reason]) => reason));
       return { sku, productName: record.name || "", hqAvailable, hqReserve: protection.reserve, hqReleasable: protection.releasable, autoExclusions };
     }).filter((row) => row.productName).sort((left, right) => left.sku.localeCompare(right.sku));
+    if (occupiedBasis) {
+      const decorated = new Set();
+      for (const row of [...rows,...regularRows,...specialStockRows,...activityRows,...consumableRows,...manualItemFacts,...comparisonFacts]) {
+        if (decorated.has(row)) continue; decorated.add(row);
+        const k = `${row.storeCode}|${row.sku}`, occupiedQuantity=occupiedByKey.get(k)||0;
+        row.occupiedBasisVersion=1; row.occupiedSnapshotDate=occupiedBasis.snapshotDate;
+        row.occupiedQuantity=occupiedQuantity; row.hqOccupiedQuantity=occupiedByKey.get(`T00|${row.sku}`)||0;
+        row.physicalInventory=Math.max(0,physicalByKey.get(k)||0);
+        if (row.hqInventory!=null) row.hqInventory=Math.max(0,physicalByKey.get(`T00|${row.sku}`)||0);
+        // Existing approval snapshots require nonnegative usable stock. Retain
+        // the outstanding debt as a gap, so modified quantities repay it before
+        // contributing to the sell-through projection.
+        if (Number(row.baseSellableQuantity)<0) {
+          row.displayGap=Math.max(Number(row.displayGap)||0,-row.baseSellableQuantity);
+          row.baseSellableQuantity=0;
+        }
+        if (Number(row.baseQuantity)<0) row.baseQuantity=0;
+        if (row.currentInventory!=null) row.currentInventory=Math.max(0,row.currentInventory);
+        if (row.currentQuantity!=null) row.currentQuantity=Math.max(0,row.currentQuantity);
+        const evidence=`確認佔用：本店${occupiedQuantity}件、總倉${row.hqOccupiedQuantity}件；${occupiedBasis.snapshotDate}快照，已扣除，不另加銷售`;
+        if (row.ruleSummary!=null) row.ruleSummary+=`；${evidence}`;
+        if (row.systemReason!=null) row.systemReason+=`；${evidence}`;
+      }
+      for(const row of manualItemCatalog)Object.assign(row,{occupiedBasisVersion:1,occupiedSnapshotDate:occupiedBasis.snapshotDate,hqOccupiedQuantity:occupiedByKey.get(`T00|${row.sku}`)||0});
+      for(const row of shortageRows)row.reason+=`；含${occupiedBasis.snapshotDate}已確認佔用，轉主採購時不可與同來源客訂重複新增`;
+    }
     return {
+      ...(occupiedBasis ? {occupiedSummary: occupiedBasis} : {}),
       newProductClaims: newProductContext ? globalThis.NewProductAllocation.claims(newProductContext,rows) : [],
       latestSalesDate: latest, proposalDate, scheduleByStore, calculationMode, rows, regularRows, specialStockRows, activityRows, consumableRows, shortageRows, consumableSnapshots, pendingTransferRows, comparisonFacts, manualItemFacts, manualItemCatalog,
       marketingWarnings,

@@ -521,3 +521,8 @@ html, body { max-width: 100%; overflow-x: clip; }
 .special-requests-section button { max-width: 100%; white-space: normal; }
 .special-requests-section [hidden] { display: none !important; }
 @media(max-width:600px) { .special-request-fields { grid-template-columns: minmax(0,1fr); } .special-requests-section { padding: .75rem; } }
+
+.occupied-panel{margin:1rem 0;padding:1rem;border:1px solid #c9dde3;border-radius:18px;background:#f3f9f9;min-width:0}.occupied-panel p{overflow-wrap:anywhere;line-height:1.65}.occupied-controls,.occupied-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:12px 0}.occupied-controls label,.occupied-actions label{display:grid;gap:6px;min-width:0}.occupied-panel input:not([type=checkbox]):not([type=file]),.occupied-panel select{width:100%;max-width:100%;box-sizing:border-box;min-height:44px;font:inherit;padding:8px;border:1px solid #aac5ce;border-radius:9px;background:white}.occupied-panel input[type=checkbox]{width:20px;height:20px}.occupied-table{max-height:36rem;overflow:auto}.occupied-table table{min-width:980px}.occupied-table td{vertical-align:top;max-width:250px;white-space:normal;overflow-wrap:anywhere}.occupied-panel details{margin:14px 0}.occupied-panel summary{min-height:44px;cursor:pointer;font-weight:750;color:#176b87}.occupied-panel [hidden]{display:none!important}@media(max-width:760px){.occupied-controls,.occupied-actions{display:grid;grid-template-columns:minmax(0,1fr)}.occupied-panel button{width:100%;white-space:normal}.occupied-panel{padding:12px}}
+
+/* Keep the card’s current live status; avoid stale duplicated shared feedback. */
+.occupied-panel .company-operation-feedback { display:none; }

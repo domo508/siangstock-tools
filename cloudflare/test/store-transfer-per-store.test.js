@@ -12,10 +12,10 @@ const id = 'TR-PER-STORE';
 const hq = 'siang01@siangapato.com.tw';
 const email = { R00: 'tpzssa@siangapato.com.tw', R01: 'txg_sianga_pato@siangapato.com.tw' };
 async function call(path, method = 'GET', body, actor = hq) {
-  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261130-sku-keyword-r1' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
+  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261201-transfer-occupied-r1' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
 }
 const detail = async () => (await call(`/batches/${id}`)).json();
-const items = store => ['PASS', 'EDIT', 'ZERO'].map(sku => ({storeCode:store,sku,productName:`合成${sku}`,suggestedQuantity:2,itemType:'regular',calculationDate:'2026-11-04',decisionSnapshot:{hqAvailable:20,hqReleasable:20,hqSupplyCeiling:20,...(sku==='PASS'?{salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46}:{} )}}));
+const items = store => ['PASS', 'EDIT', 'ZERO'].map(sku => ({storeCode:store,sku,productName:`合成${sku}`,suggestedQuantity:2,itemType:'regular',calculationDate:'2026-11-04',decisionSnapshot:{hqAvailable:20,hqReleasable:20,hqSupplyCeiling:20,...(sku==='PASS'?{salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46,occupiedBasisVersion:1,occupiedSnapshotDate:'2026-11-02',occupiedQuantity:3,hqOccupiedQuantity:5}:{} )}}));
 const storeRows = store => items(store).map(item => ({...item,confirmedQuantity:2,reason:''}));
 async function submit(store) { return call(`/batches/${id}/stores/${store}/submit`, 'PUT', {items:storeRows(store)}, email[store]); }
 async function approve(store, changed=false) {
@@ -303,4 +303,16 @@ it('同週重建不可取消部分核准批次，原門市與ERP紀錄不變',as
   expect(sql.prepare("SELECT COUNT(*) n FROM store_transfer_batches WHERE id='TR-NEW'").get().n).toBe(0);
 });
 
-it('新補貨銷售快照經正式API保存後仍保留數字，不保存備註原文',async()=>{const p=await detail(),snap=JSON.parse(p.items.find(i=>i.sku==='PASS').decision_snapshot);expect(snap).toMatchObject({salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46});expect(snap.remark).toBeUndefined();});
+it('新補貨銷售快照經正式API保存後仍保留數字，不保存備註原文',async()=>{const p=await detail(),snap=JSON.parse(p.items.find(i=>i.sku==='PASS').decision_snapshot);expect(snap).toMatchObject({salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46,occupiedBasisVersion:1,occupiedSnapshotDate:'2026-11-02',occupiedQuantity:3,hqOccupiedQuantity:5});expect(snap.remark).toBeUndefined();});
+
+it('佔用摘要保留於新批次快照，門市確認與總部改量歸零後ERP守恆且無訂單資料',async()=>{
+ const before=await detail();const snap=JSON.parse(before.items.find(i=>i.store_code==='R00'&&i.sku==='PASS').decision_snapshot);
+ expect(snap).toMatchObject({occupiedBasisVersion:1,occupiedSnapshotDate:'2026-11-02',occupiedQuantity:3,hqOccupiedQuantity:5});
+ const legacy=JSON.parse(before.items.find(i=>i.sku==='ZERO').decision_snapshot);expect(legacy).not.toHaveProperty('occupiedBasisVersion');
+ expect((await submit('R00')).status).toBe(200);expect((await approve('R00',true)).status).toBe(200);
+ const after=await detail();expect(JSON.parse(after.items.find(i=>i.store_code==='R00'&&i.sku==='PASS').decision_snapshot)).toMatchObject({occupiedBasisVersion:snap.occupiedBasisVersion,occupiedSnapshotDate:snap.occupiedSnapshotDate,occupiedQuantity:snap.occupiedQuantity,hqOccupiedQuantity:snap.hqOccupiedQuantity});
+ const file=browser.StoreTransferWorkflow.prepareExports(after,['R00'],browser.StoreTransferCore,browser.XLSX)[0];
+ const wb=browser.XLSX.read(browser.XLSX.write(file.workbook,{type:'array',bookType:'xlsx'}),{type:'array'});
+ expect(Object.fromEntries(browser.XLSX.utils.sheet_to_json(wb.Sheets['通用貨品數量']).map(r=>[r.貨號,r.數量]))).toEqual({PASS:2,EDIT:3});
+ expect(after.items.filter(i=>i.store_code==='R01')).toEqual(before.items.filter(i=>i.store_code==='R01'));
+});
