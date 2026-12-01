@@ -15,6 +15,8 @@
     if(s.context==='closing')return step(s.closing?.busy?'正在執行月底結算':s.closing?.saved?'本次結算已確認':s.closing?.ready?'核對結算報表及提醒':'準備月底結算資料','請核對獨立結算月份、整月來源與月底庫存；不需切換或重做採購批次。','#closing-status',!!s.closing?.busy);
     if(s.context==='decision-query')return step('商品採購判斷查詢','核對來源日期後輸入品名、品號或批次品號，再按查詢；不必重匯四檔，查詢不會切換採購批次。','#decision-query-card');
     if(s.summaryBusy)return step(s.approved?'核准已完成，正在處理摘要／同步':'正在核准／處理摘要','請等待原操作結果，不要重複核准；這個階段不需要重新匯入四類來源檔案。','#workflow-status',true);
+    if(s.workflowLoading)return step('正在載入並核對原採購批次','核對完成才開放回匯；請等待原操作，不需重新匯入四類來源。','#cross-month-context',true);
+    if(s.historyMode && !s.crossMonthVerified)return step('接續跨月未完成採購批次','舊月份業績預估仍為唯讀；請在第5張卡片的「跨月未完成批次」按接續操作，載入原母／子批次後續作。','#cross-month-list');
     if(s.context==='activity-settings'){
       if(s.activityBusy)return step('正在讀取／保存活動設定','請等本次活動操作結果；不需匯入四類來源。','#activity-registry-status',true);
       if(!s.activityEnabled)return step('設定本次大活動備貨','需要活動時勾選「本次納入活動備貨」，再沿用既有活動或建立新活動。','#activity-enabled');
@@ -38,7 +40,8 @@
     }
     if(s.context==='budget' && !s.summaryBusy){
       if(!s.dates)return step('下一步：確認月份與時點','先確認分析月份、時點與下單日。','#analysis-month');
-      if(s.historyMode||!s.forecastSaved||s.forecastDirty)return forecastStep(s);
+      if(s.historyMode)return step('跨月原批次已載入，可接續未完成作業','歷史業績預估仍為唯讀；請回到原批次分批或人工回匯區接續，不需重新匯入四檔。',s.returnScope?'#review-file-label':'#work-unit-title');
+      if(!s.forecastSaved||s.forecastDirty)return forecastStep(s);
       return step('本月業績預估已保存','可核對公司共用的通路／門市預估與額度，再準備本次採購資料；接續既有批次則依原回匯流程操作。','#budget-plan-status');
     }
     if(s.approved)return {...step('本批已核准：核對摘要及 ERP','摘要若失敗只接續補寄；不要重新核准或重新匯入四類來源。ERP請依原流程核對下載。','#workflow-panel'),keepState:true};
@@ -56,6 +59,8 @@
   function progress(s){
     if(s.context==='closing')return {message:s.closing?.busy?'月底結算：請等待本次資料解析及結果':'月底結算：獨立月份與來源，不影響正在操作的採購'};
     if(s.context==='decision-query')return {message:'唯讀查詢：來源與查詢結果顯示於商品採購判斷查詢卡片'};
+    if(s.workflowLoading)return {message:'正在載入原批次並核對共用版本與台帳，不需重匯來源'};
+    if(s.historyMode && !s.crossMonthVerified)return {message:'跨月續作：先從第5張卡片接續原母／子批次，歷史預估仍為唯讀'};
     if(s.summaryBusy)return {message:s.approved?'回匯／核准：已核准，摘要或後續同步處理中':'回匯／核准：正在處理本批次'};
     if(s.context==='activity-settings')return {message:'目前步驟：活動日期／目標設定（與新建採購匯入分開）'};
     if(s.context==='activity-handoff')return {message:'目前步驟：門市活動分配／保存／發布（沿用原批次）'};

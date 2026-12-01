@@ -710,7 +710,7 @@
 .history-erp.is-pending { color: #7b5a00; background: #fff2c9; }
 .history-erp.is-neutral { color: var(--muted); background: #edf2f4; }
 .history-empty { margin: 0; color: var(--muted); }
-body.history-readonly .stage-two, body.history-readonly .stage-three, body.history-readonly .stage-two-results, body.history-readonly #activity-demand-card, body.history-readonly #budget-details { opacity: .58; }
+body.history-readonly .stage-two, body.history-readonly #workflow-operations[inert], body.history-readonly .stage-two-results, body.history-readonly #activity-demand-card, body.history-readonly #budget-details { opacity: .58; }
 .resume-draft-card {
   display: grid;
   gap: 14px;

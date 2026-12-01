@@ -52,10 +52,20 @@ it('月初新建先填業績、再保存、成功後才準備來源；明確0可
  expect(guide.resolve({...s,forecastSaved:true,forecastDirty:true,forecastComplete:true}).target).toBe('#save-budget-button');
  expect(guide.resolve({...s,canManageBudget:false}).title).toContain('有權限同仁');
  expect(guide.resolve({...s,forecastSaved:true,context:'budget'}).title).toContain('已保存');
- expect(guide.resolve({...s,context:'budget',historyMode:true}).target).toBe('#history-mode-banner');
+ expect(guide.resolve({...s,context:'budget',historyMode:true}).target).toBe('#cross-month-list');
 });
 it.each(['returnScope','firstReview','review','batch','approved','analysis','monthEnd'])('接續%s不被缺少業績預估倒退；活動卡片仍優先',stage=>{
  const s={...base,monthStart:true,[stage]:true};expect(guide.resolve(s).target).not.toBe('#channel-forecast-title');expect(guide.progress(s).message).not.toContain('月初採購先');
  expect(guide.resolve({...s,context:'activity-settings',activityEnabled:false}).target).toBe('#activity-enabled');
 });
 it('月中及月底初始不自動要求重做月初業績預估',()=>{expect(guide.resolve({...base,monthStart:false}).target).toBe('#source-title');});
+
+it('歷史月份未接續時指引可操作的跨月入口，載入中等待，已核對後沿原流程',()=>{
+ const s={...base,historyMode:true};
+ for(const context of ['budget','workflow','sources','']){expect(guide.resolve({...s,context}).target).toBe('#cross-month-list');expect(guide.progress({...s,context}).total).toBeUndefined();}
+ expect(guide.resolve({...s,workflowLoading:true})).toMatchObject({busy:true,target:'#cross-month-context'});
+ expect(guide.resolve({...s,crossMonthVerified:true,returnScope:true,context:'workflow'}).target).toBe('#review-file-label');
+ expect(guide.resolve({...s,crossMonthVerified:true,analysis:true,context:'budget'}).target).toBe('#work-unit-title');
+ const html=readFileSync('../procurement-planning/index.html','utf8');expect(html.indexOf('id="cross-month-list"')).toBeLessThan(html.indexOf('id="shared-draft-list"'));
+ const css=readFileSync('../procurement-planning/style.css','utf8');expect(css).not.toContain('body.history-readonly .stage-three,');expect(css).toContain('body.history-readonly #workflow-operations[inert]');
+});
