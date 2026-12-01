@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261201-procurement-cross-month-r2";
+  const APP_VERSION = "20261201-procurement-cross-month-r3";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261201-procurement-cross-month-r2");
+        const worker = new Worker("inventory-reader-worker.js?v=20261201-procurement-cross-month-r3");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -1156,7 +1156,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261201-procurement-cross-month-r2");
+      const worker = new Worker("seasonal-model-worker.js?v=20261201-procurement-cross-month-r3");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -1414,14 +1414,24 @@
     const status=get('#cross-month-status'),list=get('#cross-month-list');status.textContent='正在核對跨月未完成批次…';
     try{
       const response=await fetchContinuationJson('/api/procurement/collaboration-drafts?month='+today().slice(0,7)+'&scope=cross-month');
+      const expanded=!!list.querySelector('details[open]');
       state.crossMonthDrafts=response.drafts;list.replaceChildren();
       const parentIds=latestParentIds(response.drafts.filter(d=>d.stage==='analysis'));
-      for(const draft of response.drafts.filter(d=>d.stage!=='analysis'||parentIds.has(d.id))){
+      const drafts=response.drafts.filter(d=>d.stage!=='analysis'||parentIds.has(d.id)).sort((a,b)=>String(parentCreatedAt(b)).localeCompare(String(parentCreatedAt(a))) || String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')) || String(a.id).localeCompare(String(b.id)));
+      const more=document.createElement('details'),summary=document.createElement('summary');more.className='cross-month-more';more.open=expanded;summary.textContent=`查看其他${Math.max(0,drafts.length-2)}筆未完成批次（共${drafts.length}筆）`;more.append(summary);
+      drafts.forEach((draft,index)=>{
         const box=document.createElement('article');box.className='resume-draft-item';const copy=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p'),button=document.createElement('button');
-        title.textContent=`${draft.analysisMonth}・${draft.checkpoint==='month-start'?'月初採購':'月中採購'}・${draft.workUnitLabel||'原母批次'}`;detail.textContent=`${workflowStageLabel(draft.stage)}・第${draft.revision}版；接續時重新核對，已完成品項不重算。`;copy.append(title,detail);
-        button.type='button';button.className='primary-button';button.textContent='接續操作';button.addEventListener('click',async()=>{button.disabled=true;try{if(await checkRuntimeVersion())await openSharedWorkflowDraft(draft.id);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});box.append(copy,button);list.append(box);
-      }
-      status.textContent=list.children.length?'跨月未完成批次可接續；已完成子批次不重新回匯。':'目前沒有跨月未完成批次。';
+        const known=state.sharedDrafts.find(row=>row.id===(draft.parentBatchId||draft.id));
+        const identifiableParent=!draft.parentBatchId || draft.parentBatchId===draft.id || /^PLAN-\d{14}-/.test(draft.parentBatchId) || !!known;
+        const parentDate=identifiableParent?taipeiDateTime(parentCreatedAt(known||draft)):'時間未記錄';
+        title.textContent=`${draft.analysisMonth}・${draft.checkpoint==='month-start'?'月初採購':'月中採購'}・${draft.workUnitLabel||'原母批次'}`;
+        const date=document.createElement('p');date.className='cross-month-origin';date.textContent=`母批次建立：${parentDate}（台北時間）`;
+        const cutoff=draftDataAsOf(known)||draftDataAsOf(draft);
+        detail.textContent=`${workflowStageLabel(draft.stage)}・第${draft.revision}版・資料截止${cutoff||'尚未讀取，接續後顯示'}；接續時重新核對，已完成品項不重算。`;copy.append(title,date,detail);
+        button.type='button';button.className='primary-button';button.textContent='接續操作';button.setAttribute('aria-label',`接續操作：${title.textContent}，母批次建立${parentDate}`);button.addEventListener('click',async()=>{button.disabled=true;try{if(await checkRuntimeVersion())await openSharedWorkflowDraft(draft.id);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});box.append(copy,button);(index<2?list:more).append(box);
+      });
+      if(drafts.length>2)list.append(more);
+      status.textContent=drafts.length?`共${drafts.length}筆跨月未完成批次，預設顯示最新${Math.min(2,drafts.length)}筆；其他可展開查看。已完成子批次不重新回匯。`:'目前沒有跨月未完成批次。';
       elements.resumeDraftCard.hidden=false;
     }catch(e){status.textContent='跨月清單讀取失敗：'+e.message;elements.resumeDraftCard.hidden=false;}
   }
