@@ -9,7 +9,7 @@ function workflow() {
   const controls = { valid: false, email: "approver@siangapato.com.tw", cancel: false, expireOnSend: false, version: true };
   const state = { config: { email: controls.email, permissions: { canApprove: true }, googleOAuthClientId: "test-client" }, batchId: "test-batch", review: { rows: [{ sku: "TEST", finalQty: 0 }], totals: { approvedAmount: 0 } }, approved: false, pendingSummaryAction: null };
   const sandbox = {
-    state, elements, console,
+    state, elements, console, workflowGate:async()=>true, refreshCrossMonthBudget:async()=>{},
     googleSources: {
       token: () => controls.valid ? "test-token" : "", canSendSummary: () => controls.valid,
       clearAuthorization: () => { controls.valid = false; }, initialize: () => {},

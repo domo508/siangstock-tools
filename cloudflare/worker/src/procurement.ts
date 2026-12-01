@@ -947,10 +947,18 @@ function serializeCollaborationDraft(row: Record<string, unknown>, includePayloa
 
 async function listCollaborationDrafts(request: Request, env: ProcurementEnv): Promise<Response> {
   await verifyCompanyUser(request, procurementAccess(env));
-  const requestedMonth = month(new URL(request.url).searchParams.get("month"));
+  const url = new URL(request.url);
+  const requestedMonth = month(url.searchParams.get("month"));
+  const crossMonth = url.searchParams.get("scope") === "cross-month";
+  const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
   const rows = await env.DB.prepare(
-    "SELECT id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, revision, created_at, created_by, updated_at, updated_by FROM procurement_collaboration_drafts WHERE analysis_month = ? AND stage != 'erp_created' AND removed_at IS NULL ORDER BY CASE WHEN stage = 'analysis' AND (work_unit_label = '' OR work_unit_label = '尚未選擇審核單位') THEN 0 ELSE 1 END, updated_at DESC LIMIT 100"
-  ).bind(requestedMonth).all<Record<string, unknown>>();
+    `SELECT id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, revision, created_at, created_by, updated_at, updated_by
+     FROM procurement_collaboration_drafts d
+     WHERE ${crossMonth ? "analysis_month < ?" : "analysis_month = ?"}
+       AND stage != 'erp_created' AND removed_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM procurement_batches b WHERE b.id = d.batch_id AND b.status IN ('revoked','received','erp_created'))
+     ORDER BY CASE WHEN stage = 'analysis' AND (work_unit_label = '' OR work_unit_label = '尚未選擇審核單位') THEN 0 ELSE 1 END, updated_at DESC LIMIT 200`
+  ).bind(crossMonth ? currentMonth : requestedMonth).all<Record<string, unknown>>();
   return json({ month: requestedMonth, drafts: rows.results.map((row) => serializeCollaborationDraft(row)) });
 }
 
@@ -1100,10 +1108,11 @@ async function costSnapshot(request: Request, env: ProcurementEnv): Promise<Resp
   return json({ month: requestedMonth, snapshot: row ? serializeCostSnapshot(row) : null });
 }
 
-async function saveCostSnapshot(request: Request, env: ProcurementEnv): Promise<Response> {
+async function saveCostSnapshot(request: Request, env: ProcurementEnv, closing = false): Promise<Response> {
   requireSameOrigin(request, env);
   const { email: actor } = await verifyApprover(request, env);
   const input = await body(request);
+  if (closing && request.headers.get("X-Procurement-Version") !== ACTIVITY_VERSION) throw new RequestValidationError("月底結算已有新版，請重新載入最新版。", 409);
   const analysisMonth = month(input.analysisMonth);
   const checkpoint = string(input.checkpoint, "使用時點", 20);
   if (!["month-start", "mid-month", "month-end"].includes(checkpoint)) throw new RequestValidationError("使用時點格式錯誤。");
@@ -1112,10 +1121,24 @@ async function saveCostSnapshot(request: Request, env: ProcurementEnv): Promise<
   const transferDate = isoDate(input.transferDate, "調撥單截止日");
   const salesDate = isoDate(input.salesDate, "銷售截止日");
   const dataAsOfDate = isoDate(input.dataAsOfDate, "資料截止日");
+  if (!closing && checkpoint === "month-end") throw new RequestValidationError("請由第6張月底結算卡片驗證與確認。", 409);
+  const previous = await env.DB.prepare("SELECT checkpoint, updated_at, source_hashes FROM procurement_cost_snapshots WHERE analysis_month = ?").bind(analysisMonth).first<{checkpoint: string; updated_at: string; source_hashes: string}>();
+  if (!closing && previous?.checkpoint === "month-end") throw new RequestValidationError("本月已有月底結算；一般採購不覆蓋，請到第6張卡片修訂。", 409);
+  const closingToken = closing ? crypto.randomUUID() : "";
+  let closingReason = "";
+  if (closing) {
+    closingReason = string(input.closingReason, "結算／修訂原因", 300);
+    const [year, monthNumber] = analysisMonth.split("-").map(Number);
+    const end = `${analysisMonth}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()}`;
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    if (checkpoint !== "month-end" || end > today || [dataAsOfDate, inventoryDate, pendingDate, transferDate, salesDate].some(date => date !== end) || input.closingConfirmed !== true) throw new RequestValidationError("月底結算須確認整月完整來源及該月底快照，截止日須一致且月份已結束。", 400);
+    if (typeof input.expectedUpdatedAt !== "string" || input.expectedUpdatedAt !== (previous?.updated_at || "") || String(input.expectedClosingToken || "") !== String((parseJsonText(previous?.source_hashes || "{}") as Record<string, unknown>)?.__closing || "")) throw new RequestValidationError("結算來源版本已更新，請重新驗證並核對差異；原版本保留。", 409);
+  }
   const warnings = Array.isArray(input.warnings) ? input.warnings.map((item) => String(item || "").trim()).filter(Boolean) : [];
   if (warnings.length > 30 || warnings.some((item) => item.length > 300)) throw new RequestValidationError("成本摘要警示格式錯誤。");
   const sourceHashesInput = input.sourceHashes && typeof input.sourceHashes === "object" && !Array.isArray(input.sourceHashes) ? input.sourceHashes as Record<string, unknown> : {};
   const sourceHashes = Object.fromEntries(Object.entries(sourceHashesInput).map(([key, value]) => [String(key).slice(0, 40), String(value || "").slice(0, 128)]));
+  if (closing) sourceHashes.__closing = closingToken;
   if (Object.keys(sourceHashes).length > 20) throw new RequestValidationError("來源摘要格式錯誤。");
   const values = {
     forecastCost: money(input.forecastCost, "預估整月成本耗用"),
@@ -1134,12 +1157,14 @@ async function saveCostSnapshot(request: Request, env: ProcurementEnv): Promise<
   const maxSalesDate = input.maxSalesDate ? isoDate(input.maxSalesDate, "銷售資料最新日期") : null;
   const calculationVersion = string(input.calculationVersion, "計算版本", 80);
   const now = new Date().toISOString();
-  const snapshotJson = JSON.stringify({ analysisMonth, checkpoint, dataAsOfDate, inventoryDate, pendingDate, transferDate, salesDate, ...values, source, maxSalesDate, warnings, sourceHashes, calculationVersion });
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO procurement_cost_snapshot_history (analysis_month, checkpoint, data_as_of_date, snapshot, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)").bind(analysisMonth, checkpoint, dataAsOfDate, snapshotJson, now, actor),
-    env.DB.prepare(`INSERT INTO procurement_cost_snapshots (${COST_SNAPSHOT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(analysis_month) DO UPDATE SET checkpoint = excluded.checkpoint, data_as_of_date = excluded.data_as_of_date, inventory_date = excluded.inventory_date, pending_date = excluded.pending_date, transfer_date = excluded.transfer_date, sales_date = excluded.sales_date, forecast_cost = excluded.forecast_cost, management_cost_to_date = excluded.management_cost_to_date, actual_receipt_cost = excluded.actual_receipt_cost, direct_cost = excluded.direct_cost, kuanmu_base_cost = excluded.kuanmu_base_cost, kuanmu_intercompany_revenue = excluded.kuanmu_intercompany_revenue, current_inventory_cost = excluded.current_inventory_cost, inventory_bridge_cost = excluded.inventory_bridge_cost, source = excluded.source, max_sales_date = excluded.max_sales_date, transfer_received_count = excluded.transfer_received_count, b3_matched_count = excluded.b3_matched_count, warnings = excluded.warnings, source_hashes = excluded.source_hashes, calculation_version = excluded.calculation_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
-      .bind(analysisMonth, checkpoint, dataAsOfDate, inventoryDate, pendingDate, transferDate, salesDate, values.forecastCost, values.managementCostToDate, values.actualReceiptCost, values.directCost, values.kuanmuBaseCost, values.kuanmuIntercompanyRevenue, values.currentInventoryCost, values.inventoryBridgeCost, source, maxSalesDate, values.transferReceivedCount, values.b3MatchedCount, JSON.stringify(warnings), JSON.stringify(sourceHashes), calculationVersion, now, actor)
-  ]);
+  const snapshotJson = JSON.stringify({ analysisMonth, checkpoint, dataAsOfDate, inventoryDate, pendingDate, transferDate, salesDate, ...values, source, maxSalesDate, warnings, sourceHashes, calculationVersion, ...(closing ? { closingReason, confirmedAt: now, confirmedBy: actor, previousUpdatedAt: input.expectedUpdatedAt } : {}) });
+  const canonical = env.DB.prepare(`INSERT INTO procurement_cost_snapshots (${COST_SNAPSHOT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(analysis_month) DO UPDATE SET checkpoint = excluded.checkpoint, data_as_of_date = excluded.data_as_of_date, inventory_date = excluded.inventory_date, pending_date = excluded.pending_date, transfer_date = excluded.transfer_date, sales_date = excluded.sales_date, forecast_cost = excluded.forecast_cost, management_cost_to_date = excluded.management_cost_to_date, actual_receipt_cost = excluded.actual_receipt_cost, direct_cost = excluded.direct_cost, kuanmu_base_cost = excluded.kuanmu_base_cost, kuanmu_intercompany_revenue = excluded.kuanmu_intercompany_revenue, current_inventory_cost = excluded.current_inventory_cost, inventory_bridge_cost = excluded.inventory_bridge_cost, source = excluded.source, max_sales_date = excluded.max_sales_date, transfer_received_count = excluded.transfer_received_count, b3_matched_count = excluded.b3_matched_count, warnings = excluded.warnings, source_hashes = excluded.source_hashes, calculation_version = excluded.calculation_version, updated_at = excluded.updated_at, updated_by = excluded.updated_by ${closing ? "WHERE procurement_cost_snapshots.updated_at = ? AND COALESCE(json_extract(procurement_cost_snapshots.source_hashes, '$.__closing'), '') = ?" : ""}`)
+      .bind(analysisMonth, checkpoint, dataAsOfDate, inventoryDate, pendingDate, transferDate, salesDate, values.forecastCost, values.managementCostToDate, values.actualReceiptCost, values.directCost, values.kuanmuBaseCost, values.kuanmuIntercompanyRevenue, values.currentInventoryCost, values.inventoryBridgeCost, source, maxSalesDate, values.transferReceivedCount, values.b3MatchedCount, JSON.stringify(warnings), JSON.stringify(sourceHashes), calculationVersion, now, actor, ...(closing ? [String(input.expectedUpdatedAt), String(input.expectedClosingToken || "")] : []));
+  const history = closing
+    ? env.DB.prepare("INSERT INTO procurement_cost_snapshot_history (analysis_month, checkpoint, data_as_of_date, snapshot, created_at, created_by) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM procurement_cost_snapshots WHERE analysis_month = ? AND json_extract(source_hashes, '$.__closing') = ?)").bind(analysisMonth, checkpoint, dataAsOfDate, snapshotJson, now, actor, analysisMonth, closingToken)
+    : env.DB.prepare("INSERT INTO procurement_cost_snapshot_history (analysis_month, checkpoint, data_as_of_date, snapshot, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)").bind(analysisMonth, checkpoint, dataAsOfDate, snapshotJson, now, actor);
+  const saved = await env.DB.batch([canonical, history]);
+  if (closing && Number(saved[0].meta.changes || 0) !== 1) throw new RequestValidationError("結算版本已被其他人更新，未覆蓋；請重新驗證。", 409);
   const row = await env.DB.prepare(`SELECT ${COST_SNAPSHOT_COLUMNS} FROM procurement_cost_snapshots WHERE analysis_month = ?`).bind(analysisMonth).first<Record<string, unknown>>();
   if (!row) throw new RequestValidationError("公司共用成本快照儲存失敗。", 503);
   return json({ month: analysisMonth, snapshot: serializeCostSnapshot(row) });
@@ -1379,7 +1404,7 @@ function initialRecognitionStatements(
   for (const entry of entries) {
     if (entry.country === "國內") {
       statements.push(env.DB.prepare("INSERT OR IGNORE INTO procurement_commitment_events (batch_id, supplier, erp_reference, event_type, event_date, recognition_month, amount, source_key, created_at, created_by) VALUES (?, ?, ?, 'domestic_approval', ?, ?, ?, ?, ?, ?)")
-        .bind(batchId, entry.supplier, erpReference, now.slice(0, 10), now.slice(0, 7), entry.amount, `${batchId}:commitment:domestic:${entry.supplier}`, now, actor));
+        .bind(batchId, entry.supplier, erpReference, new Date(Date.parse(now) + 8 * 3600000).toISOString().slice(0, 10), new Date(Date.parse(now) + 8 * 3600000).toISOString().slice(0, 7), entry.amount, `${batchId}:commitment:domestic:${entry.supplier}`, now, actor));
     } else if (/訂金30%/.test(entry.trigger)) {
       const eventDate = entry.date || now.slice(0, 10);
       statements.push(
@@ -1672,27 +1697,38 @@ async function notifySummary(request: Request, env: ProcurementEnv, batchId: str
   const eventLabel = eventLabels[String(row.event_type)] || "額度異動";
   const amountBefore = Number(row.event_amount_before || 0);
   const amountAfter = Number(row.event_amount_after || 0);
-  const monthTotals = await env.DB.prepare("SELECT (SELECT COALESCE(SUM(amount), 0) FROM procurement_commitment_events WHERE recognition_month = ?) committed_amount, (SELECT COALESCE(SUM(amount), 0) FROM procurement_payment_events WHERE payment_month = ?) current_payment, (SELECT COALESCE(SUM(pending_commitment_amount), 0) FROM procurement_batches WHERE status IN ('approved', 'erp_created', 'received')) future_payments").bind(row.analysis_month, row.analysis_month).first<Record<string, unknown>>();
+  const eventMonth = new Date(Date.parse(String(row.event_created_at)) + 8 * 3600000).toISOString().slice(0, 7);
+  const summaryMonth = eventMonth > String(row.analysis_month) ? eventMonth : String(row.analysis_month);
+  let summaryBudget = Number(row.budget_amount);
+  let monthlyEventDelta = Number(row.event_amount_delta || 0);
+  if (summaryMonth !== String(row.analysis_month)) {
+    const plan = await env.DB.prepare("SELECT budget_amount FROM procurement_month_plans WHERE analysis_month = ?").bind(summaryMonth).first<{budget_amount:number}>();
+    summaryBudget = Number(plan?.budget_amount || 0);
+    const delta = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) amount FROM procurement_commitment_events WHERE batch_id = ? AND recognition_month = ? AND created_at = ?").bind(batchId,summaryMonth,row.event_created_at).first<{amount:number}>();
+    monthlyEventDelta = Number(delta?.amount || 0);
+  }
+  const monthTotals = await env.DB.prepare("SELECT (SELECT COALESCE(SUM(amount), 0) FROM procurement_commitment_events WHERE recognition_month = ?) committed_amount, (SELECT COALESCE(SUM(amount), 0) FROM procurement_payment_events WHERE payment_month = ?) current_payment, (SELECT COALESCE(SUM(pending_commitment_amount), 0) FROM procurement_batches WHERE status IN ('approved', 'erp_created', 'received')) future_payments").bind(summaryMonth, summaryMonth).first<Record<string, unknown>>();
   const eventDelta = Number(row.event_amount_delta || 0);
   const committedAfter = Number(monthTotals?.committed_amount || 0);
-  const committedBefore = committedAfter - eventDelta;
-  const remainingBefore = Number(row.budget_amount) - committedBefore;
-  const remainingAfter = Number(row.budget_amount) - committedAfter;
+  const committedBefore = committedAfter - monthlyEventDelta;
+  const remainingBefore = summaryBudget - committedBefore;
+  const remainingAfter = summaryBudget - committedAfter;
   const currentPayment = Number(monthTotals?.current_payment || 0);
   const futurePayments = Number(monthTotals?.future_payments || 0);
-  const usageRate = Number(row.budget_amount) > 0 ? committedAfter / Number(row.budget_amount) * 100 : 0;
+  const usageRate = summaryBudget > 0 ? committedAfter / summaryBudget * 100 : 0;
   const subject = `[翔仔居家採購] ${eventLabel}｜${batchId}`;
   const message = [
     `From: ${sender}`, `To: ${String(row.notification_recipient || access.settings.notificationRecipient)}`, `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subject)))}?=`,
-    "Content-Type: text/plain; charset=UTF-8", "", `翔仔居家採購${eventLabel}摘要`, `批次編號：${batchId}`,
+    "Content-Type: text/plain; charset=UTF-8", "", `翔仔居家採購${eventLabel}摘要`, `批次編號：${batchId}`, `原分析月份：${row.analysis_month}；額度摘要月份：${summaryMonth}`,
     `供應商：${(parseJsonText(String(row.supplier_summary)) as string[] || []).join("、") || "未提供"}`,
     `核准人：${String(row.approved_by || "")}`, `核准時間：${String(row.approved_at || "")}`,
     `系統建議金額：${Number(row.suggested_amount).toFixed(2)}`, `人工回匯採購總額：${Number(row.manual_amount).toFixed(2)}`,
     `規則阻擋金額：${Number(row.blocked_amount).toFixed(2)}`, `異動前承諾金額：${amountBefore.toFixed(2)}`,
     `本次額度增減：${eventDelta.toFixed(2)}`, `異動後承諾金額：${amountAfter.toFixed(2)}`,
     `異動原因：${String(row.event_reason || "未提供")}`, `異動人：${String(row.event_created_by || "")}`, `異動時間：${String(row.event_created_at || "")}`,
+    `本次在摘要月份認列增減：${monthlyEventDelta.toFixed(2)}`,
     `異動前尚可承諾：${remainingBefore.toFixed(2)}`, `異動後尚可承諾：${remainingAfter.toFixed(2)}`,
-    `目前已釋放可採購額度：${Number(row.budget_amount).toFixed(2)}`,
+    `目前已釋放可採購額度：${summaryBudget.toFixed(2)}`,
     `本月累計已承諾採購金額：${committedAfter.toFixed(2)}`, `目前額度使用率：${usageRate.toFixed(2)}%`,
     `本月實際付款：${currentPayment.toFixed(2)}`, `尚待到貨認列／付款：${futurePayments.toFixed(2)}`,
     `警示：${String(row.warning_summary || "無")}`
@@ -1819,6 +1855,7 @@ export async function procurementRoute(request: Request, env: ProcurementEnv): P
   if (url.pathname === "/api/procurement/consignment-reservations" && request.method === "GET") return consignmentReservations(request, env);
   if (url.pathname === "/api/procurement/history" && request.method === "GET") return procurementHistory(request, env);
   if (url.pathname === "/api/procurement/cost-snapshot" && request.method === "GET") return costSnapshot(request, env);
+  if (url.pathname === "/api/procurement/month-end" && request.method === "PUT") return saveCostSnapshot(request, env, true);
   if (url.pathname === "/api/procurement/cost-snapshot" && request.method === "PUT") return saveCostSnapshot(request, env);
   if (url.pathname === "/api/procurement/batches" && request.method === "POST") return submit(request, env);
   if (url.pathname === "/api/procurement/manual-orders" && request.method === "POST") return importManualOrder(request, env);

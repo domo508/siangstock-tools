@@ -120,6 +120,7 @@ describe('主檔空白與缺寄庫回匯相容／輸出守恆', () => {
       state: { batchId: 'SYNTHETIC', config: { permissions: { canApprove: true } }, approved: false,
         review: { rows: [{ sku: 'TEST-1', finalQty: 20, consignmentSupplyUnverified: true }] } },
       elements: { approve: {}, erp: {}, retryNotification: {}, workflowStepApproval: {} },
+      workflowGate:async()=>true, refreshCrossMonthBudget:async()=>{},
       currentSummaryAction: () => ({ isCurrent: () => true }), checkRuntimeVersion: async () => true,
       checkSummaryAuthorization: async () => true, confirm: message => { prompts.push(message); return accept; },
       setWorkflowStatus: () => {}, setWorkflowStep: () => {},

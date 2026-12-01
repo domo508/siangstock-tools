@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261130-procurement-decision-query-r3";
+  const APP_VERSION = "20261201-procurement-cross-month-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -26,7 +26,7 @@
     pendingSummaryAction: null, googleConnecting: false, summaryActionBusy: false, googleAuthorized: false, modelWorker: null, modelDraft: null,
     baseAnalysis: null, parsedSources: null, workflowType: "system_recommendation",
     newProductFile: null, manualDraftFiles: [], postedOrderFiles: [], storeShortageNeeds: [], storeShortagePermissions: { canDecide: false }, storeShortageRendered: false, shortageRunMode: "merge_next",
-    monthEndWorkbook: null, monthEndReportBytes: null, monthEndSummary: null,
+    workflowLoading: false, lastPurchaseCheckpoint: "month-start", restoredWorkflow: false, crossMonthVerified: false, crossMonthDrafts: [], crossMonthBudget: null, monthEndWorkbook: null, monthEndReportBytes: null, monthEndSummary: null,
     purchaseStatusSummary: null, costSummary: null, sharedCostSnapshot: null, draftId: "", draftStage: "", latestDraft: null, workflowDrafts: [], sharedDrafts: [], sharedDraftId: "", sharedDraftRevision: 0, parentBatchId: "", activeWorkUnit: null, selectedWorkUnitIds: new Set(), forecastCostRate: DEFAULT_COST_RATE,
     activityTargets: {}, activityTargetSignature: "", activityPlanRequests: new Map(), legacyActivity: null, runtimeOutdated: false, latestRuntimeVersion: "", history: null, historyMode: false
   };
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261130-procurement-decision-query-r3");
+        const worker = new Worker("inventory-reader-worker.js?v=20261201-procurement-cross-month-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -599,7 +599,7 @@
   function renderResumeDrafts() {
     if (!elements.resumeDraftCard || !elements.resumeDraftList) return;
     const drafts = state.workflowDrafts.filter(isUnfinishedWorkflowDraft);
-    elements.resumeDraftCard.hidden = drafts.length === 0 && state.sharedDrafts.length === 0;
+    elements.resumeDraftCard.hidden = drafts.length === 0 && state.sharedDrafts.length === 0 && state.crossMonthDrafts.length === 0;
     const fragment = document.createDocumentFragment();
     const newestParentIds = latestParentIds(drafts);
     drafts.forEach((draft) => {
@@ -636,6 +636,7 @@
   }
 
   function restoreWorkflowDraft(draft) {
+    state.restoredWorkflow = true; state.crossMonthVerified = false; state.crossMonthBudget = null;
     state.transferPeriodGeneration=(state.transferPeriodGeneration || 0)+1;state.transferParentContext=null;state.transferPeriodSyncing=false;state.transferPeriodError=false;
     if (!draft?.analysis) throw new Error("續作資料缺少採購建議內容，請重新產生建議。");
     Object.entries(draft.controls || {}).forEach(([key, value]) => {
@@ -659,6 +660,7 @@
     } else {
       elements.activityEnabled.checked = false;
     }
+    state.lastPurchaseCheckpoint = elements.checkpoint.value === "month-end" ? "mid-month" : elements.checkpoint.value;
     renderActivityControls();
     state.analysis = draft.analysis; state.baseAnalysis = draft.baseAnalysis || draft.analysis; state.workflowType = draft.workflowType || "system_recommendation";
     state.transferRestoredDraft=draft.transferActivityDraft || null;state.transferCorrection=draft.transferActivityCorrection || null;state.transferSourceAnalysis=null;
@@ -699,6 +701,7 @@
       elements.erp.disabled = draft.stage === "erp_created";
       setWorkflowStatus(draft.stage === "erp_created" ? "此審核單位已完成ERP建立。" : "此審核單位已正式核准，可下載ERP採購檔。", "success");
     } else resetReviewWorkflow("已恢復採購建議；請重新選擇供應商並下載本批Excel。");
+    applyHistoryMode(); if (!state.workflowLoading) void verifyCrossMonthContinuation().catch(error => setWorkflowStatus(error.message, "error"));
     renderWorkUnitDashboard(); renderBudget(); elements.resultPanel.scrollIntoView({ behavior: "smooth", block: "start" });
     void syncParentActivityPeriod();
   }
@@ -924,10 +927,11 @@
     });
     elements.sharedDraftList.replaceChildren(fragment);
     elements.sharedDraftStatus.textContent = state.sharedDrafts.length ? `目前有${state.sharedDrafts.length}筆未完成公司共用草稿。` : "本月份目前沒有公司共用協作草稿。";
-    elements.resumeDraftCard.hidden = state.sharedDrafts.length === 0 && state.workflowDrafts.filter(isUnfinishedWorkflowDraft).length === 0;
+    elements.resumeDraftCard.hidden = state.sharedDrafts.length === 0 && state.workflowDrafts.filter(isUnfinishedWorkflowDraft).length === 0 && state.crossMonthDrafts.length === 0;
   }
 
   async function loadSharedWorkflowDrafts() {
+    void loadCrossMonthDrafts();
     if (!state.config || !elements.month.value) return;
     elements.sharedDraftStatus.textContent = "正在讀取公司共用草稿…";
     try {
@@ -954,13 +958,19 @@
   }
 
   async function openSharedWorkflowDraft(id) {
+    if(state.workflowLoading) return;
+    state.workflowLoading=true; applyHistoryMode();
+    try {
     setWorkflowStatus("正在載入公司共用最新版…");
     const draft = await fetchSharedWorkflowDraft(id);
     const snapshot = await decodeSharedSnapshot(draft);
     restoreWorkflowDraft(snapshot);
     await saveLocalDraftSnapshot(snapshot);
+    await Promise.all([loadLedger(),loadMonthPlan(),loadSharedWorkflowDrafts()]);
+    await verifyCrossMonthContinuation();
     renderResumeDrafts();
     setWorkflowStatus(`已載入公司共用第${draft.revision}版；後續回匯與確認會同步給其他協作者。`, "success");
+    } finally { state.workflowLoading=false; applyHistoryMode(); }
   }
 
   async function fetchSharedWorkflowDraft(id) {
@@ -1146,7 +1156,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261130-procurement-decision-query-r3");
+      const worker = new Worker("seasonal-model-worker.js?v=20261201-procurement-cross-month-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -1225,7 +1235,7 @@
     const span = document.createElement("span"); span.textContent = note; card.append(small, strong, span); return card;
   }
   function requirementsReady() {
-    if (state.runtimeOutdated) return false;
+    if (state.runtimeOutdated || elements.month.value < today().slice(0,7) || elements.checkpoint.value === "month-end") return false;
     const common = Boolean(state.config && state.procurementRules && (state.masterFile || state.masterWorkbook) && state.inventoryFile && state.pendingFiles.length && state.transferFile
       && state.salesFiles.length && elements.month.value
       && elements.inventoryDate.value && elements.pendingDate.value && elements.transferDate.value && elements.consignmentDate.value && elements.salesDate.value);
@@ -1275,6 +1285,7 @@
     setWorkflowStatus(message);
   }
   function invalidateAnalysis() {
+    state.restoredWorkflow = false; state.crossMonthVerified = false; state.crossMonthBudget = null;
     state.importProgress = null;
     state.pendingSummaryAction = null;
     state.transferDraft=null;state.transferSourceAnalysis=null;state.transferRestoredDraft=null;state.transferCorrection=null;state.transferDraftDirty=false;state.transferParentContext=null;state.transferPeriodGeneration=(state.transferPeriodGeneration || 0)+1;state.transferPeriodSyncing=false;state.transferPeriodError=false;
@@ -1342,12 +1353,77 @@
     }
   }
   function applyHistoryMode() {
-    const historical = Boolean(elements.month.value && elements.month.value < today().slice(0, 7));
+    const policy = globalThis.ProcurementWorkflowPeriod.continuation({month:elements.month.value,today:today(),stage:state.draftStage,restored:state.restoredWorkflow && state.crossMonthVerified && !state.workflowLoading});
+    const historical = policy.historical, resume = policy.canResume;
     state.historyMode = historical;
+    document.body.classList.toggle("cross-month-resume", resume);
     document.body.classList.toggle("history-readonly", historical);
     elements.historyModeBanner.hidden = !historical;
-    [get(".stage-two"), get(".stage-three"), elements.resultPanel, elements.activityCard, get("#budget-details")].filter(Boolean).forEach((section) => { section.inert = historical; });
+    elements.historyModeBanner.querySelector('strong').textContent = resume ? '跨月接續原採購批次' : '歷史查詢模式';
+    elements.historyModeBanner.querySelector('span').textContent = resume ? `正在接續${elements.month.value}原批次；保留原建議與分析月份，未完成部分可回匯，舊月份目標及已核准／ERP數量不改。` : '舊月份規劃僅供查看；未完成批次請按接續操作，月底補做請到第6張獨立卡片。';
+    [get(".stage-two"), elements.activityCard, get("#budget-details")].filter(Boolean).forEach(section => section.inert = historical);
+    elements.resultPanel.inert = historical && !resume;
+    // Keep resume/history navigation reachable even when no active batch has been restored.
+    elements.workflowPanel.inert = false;
+    get("#workflow-operations").inert = state.workflowLoading || historical && !resume;
     elements.orderDate.disabled = historical;
+    const context=get('#cross-month-context');context.hidden=!historical || !state.restoredWorkflow;
+    context.textContent=resume ? `正在接續${elements.month.value}原批次。國內承諾依實際核准月；國外訂金依原下單日、餘款依到貨月。${state.crossMonthBudget?.message || '核准前將核對當月額度。'}` : '正在核對原批次與最新台帳；核對完成前不能回匯或送出。';
+  }
+  async function fetchContinuationJson(url) {
+    const response=await fetch(url,{cache:'no-store',headers:{Accept:'application/json'}});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||`HTTP ${response.status}`);return data;
+  }
+  async function verifyCrossMonthContinuation(edit=false) {
+    if(elements.month.value>=today().slice(0,7))return true;
+    state.crossMonthVerified=false;applyHistoryMode();
+    if(!state.restoredWorkflow || !state.analysis || !state.parentBatchId)throw new Error('請先接續原母／子批次；歷史瀏覽不能建立或改寫採購。');
+    const parentId=state.parentBatchId, draftId=state.sharedDraftId, month=elements.month.value;
+    const [parents,ledger]=await Promise.all([fetchContinuationJson('/api/procurement/collaboration-drafts?month='+month),fetchContinuationJson('/api/procurement/ledger?month='+month)]);
+    if(parentId!==state.parentBatchId || month!==elements.month.value)throw new Error('批次已切換，請重新操作。');
+    const parent=parents.drafts.find(d=>d.id===parentId && d.stage==='analysis');
+    if(!parent)throw new Error('原公司共用母批次無法核對或已移除；請確認原母批次，不要重建已處理品項。');
+    const newer=parents.drafts.filter(d=>d.stage==='analysis' && d.checkpoint===parent.checkpoint).some(d=>String(parentCreatedAt(d))>String(parentCreatedAt(parent)));
+    // Existing child batches remain valid even if a later planning run exists; old parents cannot create new children.
+    if(newer && !state.activeWorkUnit)throw new Error('此母批次已被新版取代，只能查看；既有未完成子批次請從原子批次接續。');
+    if(draftId && draftId!==parentId){
+      const latest=await fetchSharedWorkflowDraft(draftId);
+      if(Number(latest.revision)!==Number(state.sharedDraftRevision))throw new Error('共用子批次已更新；請重新接續最新版，原未存內容保留。');
+      if(edit && ['pending_approval','approved','erp_created'].includes(latest.stage))throw new Error('本子批次已送核准或完成，不能再回匯改量；請依原狀態接續。');
+    }
+    const formal=ledger.batches?.find(b=>b.id===state.batchId);
+    if(formal && (['revoked','received'].includes(formal.status) || edit && ['approved','erp_created','pending_approval'].includes(formal.status)))throw new Error('正式台帳已送核准、完成或撤銷；不能重新回匯改量。');
+    state.crossMonthVerified=true;applyHistoryMode();return true;
+  }
+  async function workflowGate(edit=false) {
+    if(state.workflowLoading){setWorkflowStatus("原批次仍在載入，請等待載入完成後再操作。", "warning");return false;}
+    try {if(!await checkRuntimeVersion())return false;return await verifyCrossMonthContinuation(edit);}
+    catch(error){setWorkflowStatus(error.message,'error');return false;}
+  }
+  async function refreshCrossMonthBudget() {
+    if(!state.historyMode)return;
+    const month=today().slice(0,7);
+    const [p,l]=await Promise.all([fetchContinuationJson('/api/procurement/month-plan?month='+month),fetchContinuationJson('/api/procurement/ledger?month='+month)]);
+    const remaining=p.plan?Number(p.plan.releasedBudgetAmount)-Number(l.totals.committedAmount||0):null;
+    state.crossMonthBudget={month,remaining,amount:p.plan?.releasedBudgetAmount,message:p.plan?`${month}已釋放額度${formatCurrency(p.plan.releasedBudgetAmount)}，已認列${formatCurrency(l.totals.committedAmount)}，餘額${formatCurrency(remaining)}（僅當月承諾口徑）。`:`${month}尚未保存額度；請先由有權限同仁建立當月預估，原批次保留。`};
+    applyHistoryMode();
+    if(!p.plan)throw new Error(state.crossMonthBudget.message);
+  }
+  async function loadCrossMonthDrafts() {
+    if(!state.config)return;
+    const status=get('#cross-month-status'),list=get('#cross-month-list');status.textContent='正在核對跨月未完成批次…';
+    try{
+      const response=await fetchContinuationJson('/api/procurement/collaboration-drafts?month='+today().slice(0,7)+'&scope=cross-month');
+      state.crossMonthDrafts=response.drafts;list.replaceChildren();
+      const parentIds=latestParentIds(response.drafts.filter(d=>d.stage==='analysis'));
+      for(const draft of response.drafts.filter(d=>d.stage!=='analysis'||parentIds.has(d.id))){
+        const box=document.createElement('article');box.className='resume-draft-item';const copy=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('p'),button=document.createElement('button');
+        title.textContent=`${draft.analysisMonth}・${draft.checkpoint==='month-start'?'月初採購':'月中採購'}・${draft.workUnitLabel||'原母批次'}`;detail.textContent=`${workflowStageLabel(draft.stage)}・第${draft.revision}版；接續時重新核對，已完成品項不重算。`;copy.append(title,detail);
+        button.type='button';button.className='primary-button';button.textContent='接續操作';button.addEventListener('click',async()=>{button.disabled=true;try{if(await checkRuntimeVersion())await openSharedWorkflowDraft(draft.id);}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});box.append(copy,button);list.append(box);
+      }
+      status.textContent=list.children.length?'跨月未完成批次可接續；已完成子批次不重新回匯。':'目前沒有跨月未完成批次。';
+      elements.resumeDraftCard.hidden=false;
+    }catch(e){status.textContent='跨月清單讀取失敗：'+e.message;elements.resumeDraftCard.hidden=false;}
   }
   function historyErpReferences(row) {
     const references = [...new Set([...(Array.isArray(row?.erp_references) ? row.erp_references : []), row?.erp_reference].map((value) => String(value || "").trim()).filter(Boolean))];
@@ -2286,6 +2362,7 @@
     }
   }
   async function saveCostSnapshot() {
+    if (state.historyMode) return false; // Cross-month continuation preserves original cost snapshots.
     if (!state.config?.permissions?.canApprove || !state.costSummary) {
       renderCostSnapshotStatus();
       return;
@@ -2868,6 +2945,7 @@
     elements.download.textContent = selectedUnits.length ? `下載已選${selectedUnits.length}個單位的本批報表` : "勾選後下載本批報表";
   }
   async function startSelectedWorkUnits() {
+    if (!await workflowGate(false)) return;
     if (!await loadLedger()) { setWorkflowStatus("無法核對最新已處理品項，已停止建立分批；請先重新整理公司台帳。", "error"); return; }
     const units = planningWorkUnits().filter((unit) => state.selectedWorkUnitIds.has(unit.id));
     if (!units.length) return;
@@ -3457,7 +3535,7 @@
     return {
       batchId: `ERP-${safeReference}`, analysisMonth: elements.month.value, erpReference,
       workflowType, supplierSummary: [...bySupplier.keys()], suggestedAmount: 0, manualAmount: amount, blockedAmount: 0,
-      approvedAmount: amount, adjustmentAmount: amount, budgetAmount: currentBudget().availableBudget,
+      approvedAmount: amount, adjustmentAmount: amount, budgetAmount: state.historyMode ? Number(state.crossMonthBudget?.amount || 0) : currentBudget().availableBudget,
       paymentCurrentMonth, paymentFutureMonths, paymentSchedule,
       approvedItems,
       warningSummary: workflowType === "customer_custom" ? "有客訂對應；不得扣一般淨需求" : "補登既有ERP採購單",
@@ -3718,6 +3796,7 @@
   }
 
   async function reviewReturn() {
+    if (!await workflowGate(true)) return;
     state.pendingSummaryAction = null;
     if (!state.reviewFile || !state.analysis || !state.returnScope) return;
     elements.reviewButton.disabled = true; setWorkflowStatus("正在重新檢查人工數量、力榮10件規則、可售至、付款月份與額度…");
@@ -3778,6 +3857,7 @@
     finally { elements.reviewButton.disabled = !state.reviewFile; }
   }
   async function confirmSecondReview() {
+    if (!await workflowGate(true)) return;
     state.pendingSummaryAction = null;
     if (!state.secondReviewFile) return;
     elements.confirmReview.disabled = true; setWorkflowStatus("正在檢查第二次異動量、原因、付款月份與核准金額…");
@@ -3824,6 +3904,7 @@
       return { storeCode: row.store_code, sku: row.sku, quantity };
     }).filter((row) => row.quantity > 0);
     const warningParts = [];
+    if(state.historyMode && state.crossMonthBudget) warningParts.push(`跨月接續：原分析${elements.month.value}，當月額度${state.crossMonthBudget.month}餘額${state.crossMonthBudget.remaining}`);
     if (currentBudget().remainingBudget - state.review.totals.approvedAmount < 0) warningParts.push("本批核准後超出中性情境尚可承諾額度");
     const purchaseUnitExceptionCount = state.review.rows.filter((row) => row.finalQty > 0 && row.purchaseUnitException && row.purchaseUnitExceptionConfirmed).length;
     if (purchaseUnitExceptionCount) warningParts.push(`箱數例外${purchaseUnitExceptionCount}項（已確認仍採用人工量）`);
@@ -3856,7 +3937,7 @@
     };
   }
   async function postJson(url, payload, headers = {}, method = "POST") {
-    const response = await fetch(url, { method, headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(payload) });
+    const response = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-Procurement-Version": APP_VERSION, ...headers }, body: JSON.stringify(payload) });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) {
       const error = new Error(result.error || `HTTP ${response.status}`);
@@ -3871,9 +3952,11 @@
     return `PP-${stamp}-${random}`;
   }
   async function submitForApproval() {
+    if (!await workflowGate(false)) return;
     if (!state.review || state.review.errors.length) return;
     state.batchId ||= newBatchId(); elements.submitApproval.disabled = true; setWorkflowStatus("正在寫入待核准台帳；此步驟不寄信…");
     try {
+      await refreshCrossMonthBudget();
       await postJson("/api/procurement/batches", batchPayload()); elements.approve.disabled = !state.config.permissions?.canApprove; await loadLedger();
       await persistWorkflowDraft("pending_approval");
       setWorkflowStep(elements.workflowStepApproval, "active", state.config.permissions?.canApprove ? "已送待核准，可正式核准" : "已送待核准，等候核准者處理");
@@ -3893,6 +3976,8 @@
         setWorkflowStatus("已取消核准；請先確認寄庫供貨，原數量及待核准批次保留。", "warning");
         return;
       }
+      if (!await workflowGate()) return;
+      await refreshCrossMonthBudget();
       setWorkflowStatus("正在正式核准並建立通知工作…");
       await postJson(`/api/procurement/batches/${encodeURIComponent(state.batchId)}/approve`, { idempotencyKey: `${state.batchId}:approve` });
       state.approved = true; elements.erp.disabled = false;
@@ -3989,6 +4074,7 @@
   elements.modelApprove.addEventListener("click", approveSeasonalModel);
   bindFileInput(elements.marketingFile, "marketingFile", elements.marketingFileName);
   elements.reviewFile.addEventListener("change", async () => {
+    if (!await workflowGate(true)) return;
     state.reviewFile = elements.reviewFile.files[0] || null; state.firstReview = null; state.secondReviewFile = null; state.review = null; state.approved = false;
     resetReasonBatchPanel();
     state.reviewFile = elements.reviewFile.files[0] || null;
@@ -4043,8 +4129,10 @@
     resetScopeForNewExport();
   });
   [elements.checkpoint, elements.orderDate, elements.inventoryDate, elements.pendingDate, elements.transferDate, elements.consignmentDate, elements.salesDate].forEach((element) => element.addEventListener("change", () => {
+    if (element === elements.checkpoint && elements.checkpoint.value === "month-end") { elements.checkpoint.value = state.lastPurchaseCheckpoint; closingController.open(); return; }
+    if (element === elements.checkpoint) state.lastPurchaseCheckpoint = elements.checkpoint.value;
     if (state.analysis || state.monthEndWorkbook) invalidateAnalysis();
-    if (element === elements.checkpoint) { renderBudget(); loadHistory(); }
+    if (element === elements.checkpoint) { if(elements.checkpoint.value === "month-end") { elements.checkpoint.value = "mid-month"; closingController.open(); } renderBudget(); loadHistory(); }
     updateReadyState();
   }));
   elements.month.addEventListener("change", () => {
@@ -4142,6 +4230,10 @@
     readWorkbook, getConfig: () => state.config, googleSources, ensureCurrent: checkRuntimeVersion,
     afterAuthorize: () => { state.googleAuthorized = Boolean(googleSources.token()); renderGoogleAuthorizationStatus(); }
   });
+  const closingController = globalThis.ProcurementMonthEnd.createController({
+    document,core,XLSX,writer:outputXlsx,readWorkbook,ensureCurrent:checkRuntimeVersion,getConfig:()=>state.config,googleSources,version:APP_VERSION,
+    getLoaded:()=>({master:state.masterFile?[state.masterFile]:[],inventory:state.inventoryFile?[state.inventoryFile]:[],pending:state.pendingFiles,transfer:state.transferFile?[state.transferFile]:[],sales:state.salesFiles,consignment:state.consignmentFile?[state.consignmentFile]:[],dates:{inventory:elements.inventoryDate.value,pending:elements.pendingDate.value,transfer:elements.transferDate.value,sales:elements.salesDate.value}})
+  });
   const decisionQuery = globalThis.ProcurementDecisionQuery.createController({
     document, ensureCurrent: checkRuntimeVersion, decode: decodeSharedSnapshot,
     getCurrent: () => state.analysis ? { analysis: state.analysis, controls: state.latestDraft?.analysis === state.analysis ? (state.latestDraft.controls || {}) : {}, id: state.parentBatchId || state.draftId, activeWorkUnit: state.activeWorkUnit } : null,
@@ -4157,16 +4249,16 @@
     let activityValid=false;try{globalThis.ProcurementActivityPlanning.normalize(activitySettings(),elements.salesDate.value || today());activityValid=true;}catch{}
     const forecastKeys=state.revenueChannels.map(row=>`${row.company}::${String(row.channel||'').trim().toLocaleLowerCase('zh-TW')}`);
     const forecastComplete=state.revenueChannels.length>0 && state.revenueChannels.every(row=>['寬承','寬沐'].includes(row.company)&&String(row.channel||'').trim()&&row.amount!=null&&row.amount!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0) && new Set(forecastKeys).size===forecastKeys.length;
-    return {monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value,forecastDirty:!!state.budgetDirty,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,context:guidanceContext,loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
+    return {monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value,forecastDirty:!!state.budgetDirty,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,context:guidanceContext,closing:closingController.guidance(),loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
       activityEnabled:!!elements.activityEnabled.checked,activityBusy:!!registry.busy,activityAvailable:!!registry.available,activityDirty:!!registry.dirty,activitySelected:!!registry.selected,canManageActivities:!!registry.canWrite,activityReason:!!get('#activity-registry-reason')?.value.trim(),activityValid,
       transferBusy:!!state.transferActionBusy,transferSyncing:!!state.transferPeriodSyncing,transferError:!!state.transferPeriodError,transferAvailable:!!transferAnalysis()?.appliedRules?.activityDemand && transferAnalysis().appliedRules.activityDemand.enabled!==false && transferAnalysis().appliedRules.activityDemand.method==='monthly-target',transferDraft:!!state.transferDraft,transferDirty:!!state.transferDraftDirty,canSaveTransfer:!get('#save-transfer-activity-draft').disabled,canPublishTransfer:!get('#publish-transfer-activity').disabled,
       dates:!!(elements.month.value&&elements.orderDate.value),master:!!(state.masterFile||state.masterWorkbook),inventory:!!state.inventoryFile,pending:!!state.pendingFiles.length,transfer:!!state.transferFile,sales:!!state.salesFiles.length,analyzeReady:!elements.analyze.disabled,importProgress:state.importProgress,fileCount:[state.inventoryFile,state.pendingFiles.length>0,state.transferFile,state.salesFiles.length>0].filter(Boolean).length};
   }
   globalThis.CompanyGuidance?.register({
-    context(target){const area=target.closest?.('#decision-query-card,#activity-transfer-result,#activity-demand-card,#workflow-panel,#source-title,#source-panel,#manual-source-title,#analyze-button,#result-panel,#budget-panel');if(area){guidanceContext=area.id==='decision-query-card'?'decision-query':area.id==='activity-transfer-result'?'activity-handoff':area.id==='activity-demand-card'?'activity-settings':area.id==='workflow-panel'?'workflow':area.id==='result-panel'?'results':area.id==='budget-panel'?'budget':'sources';}return guidanceContext;},
-    acceptStatus(status){if(state.summaryActionBusy)return !!status.closest('#workflow-panel');if(guidanceContext==='decision-query')return status.id==='decision-status';if(guidanceContext==='activity-settings')return !!status.closest('#activity-demand-card');if(guidanceContext==='activity-handoff')return !!status.closest('#activity-transfer-result');if(guidanceContext==='budget')return ['budget-plan-status','cost-snapshot-status'].includes(status.id);if(guidanceContext==='workflow')return !!status.closest('#workflow-panel');if(guidanceContext==='sources')return ['master-guard-status','main-status','source-status','model-run-status','inventory-file-name','pending-files-name','transfer-file-name','sales-files-name'].includes(status.id);if(guidanceContext==='results')return ['main-status','month-end-status'].includes(status.id);return true;},
+    context(target){const area=target.closest?.('#closing-card,#decision-query-card,#activity-transfer-result,#activity-demand-card,#workflow-panel,#source-title,#source-panel,#manual-source-title,#analyze-button,#result-panel,#budget-panel');if(area){guidanceContext=area.id==='closing-card'?'closing':area.id==='decision-query-card'?'decision-query':area.id==='activity-transfer-result'?'activity-handoff':area.id==='activity-demand-card'?'activity-settings':area.id==='workflow-panel'?'workflow':area.id==='result-panel'?'results':area.id==='budget-panel'?'budget':'sources';}return guidanceContext;},
+    acceptStatus(status){if(guidanceContext==='closing')return status.id==='closing-status';if(state.summaryActionBusy)return !!status.closest('#workflow-panel');if(guidanceContext==='decision-query')return status.id==='decision-status';if(guidanceContext==='activity-settings')return !!status.closest('#activity-demand-card');if(guidanceContext==='activity-handoff')return !!status.closest('#activity-transfer-result');if(guidanceContext==='budget')return ['budget-plan-status','cost-snapshot-status'].includes(status.id);if(guidanceContext==='workflow')return !!status.closest('#workflow-panel');if(guidanceContext==='sources')return ['master-guard-status','main-status','source-status','model-run-status','inventory-file-name','pending-files-name','transfer-file-name','sales-files-name'].includes(status.id);if(guidanceContext==='results')return ['main-status','month-end-status'].includes(status.id);return true;},
     progress(){return globalThis.ProcurementGuidance.progress(guidanceSnapshot());},
-    statuses:'#decision-status,#master-guard-status,#main-status,#source-status,#workflow-status,#special-workflow-status,#model-run-status,#store-shortage-status,#budget-plan-status,#cost-snapshot-status,#month-end-status,#transfer-activity-status,#activity-registry-status,#inventory-file-name,#pending-files-name,#transfer-file-name,#sales-files-name',
+    statuses:'#closing-status,#cross-month-context,#decision-status,#master-guard-status,#main-status,#source-status,#workflow-status,#special-workflow-status,#model-run-status,#store-shortage-status,#budget-plan-status,#cost-snapshot-status,#month-end-status,#transfer-activity-status,#activity-registry-status,#inventory-file-name,#pending-files-name,#transfer-file-name,#sales-files-name',
     resolve(){return globalThis.ProcurementGuidance.resolve(guidanceSnapshot());}
   });
 })();

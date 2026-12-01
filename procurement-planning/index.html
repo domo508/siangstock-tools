@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://openidconnect.googleapis.com https://www.googleapis.com https://sheets.googleapis.com https://gmail.googleapis.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
   <title>庫存採購規劃｜翔仔居家</title>
   <link rel="stylesheet" href="../cost-analysis/style.css?v=20260828-procurement-r1">
-  <link rel="stylesheet" href="style.css?v=20261130-procurement-decision-query-r3">
+  <link rel="stylesheet" href="style.css?v=20261201-procurement-cross-month-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -60,6 +60,7 @@
       <div><span>3</span><strong>選擇採購方式</strong><small>處理一般、新品、人工、補登與門市不足需求。</small></div>
       <div><span>4</span><strong>查看建議與分批</strong><small>依供應商或分類複選審核單位並下載本批報表。</small></div>
       <div><span>5</span><strong>回匯、核准與ERP</strong><small>第一次覆核通過後，可直接送出或只回匯異動品項。</small></div>
+      <div><span>6</span><strong>月底結算驗證</strong><small>可跨月補做，使用該月完整資料與月底庫存。</small></div>
     </section>
 
     <a class="procurement-todo-link" href="#store-shortage-card" aria-label="前往門市不足待採購區塊">
@@ -74,7 +75,7 @@
       </div>
       <div class="planning-context" aria-label="本次規劃期間">
         <label><span>分析月份＊</span><input id="analysis-month" type="month" required></label>
-        <label><span>使用時點＊</span><select id="checkpoint"><option value="month-start">月初採購</option><option value="mid-month">月中採購</option><option value="month-end">月底驗證</option></select></label>
+        <label><span>使用時點＊</span><select id="checkpoint"><option value="month-start">月初採購</option><option value="mid-month">月中採購</option><option value="month-end">月底驗證（前往第6張）</option></select></label>
         <label><span>預計下單日＊</span><input id="order-date" type="date" required></label>
       </div>
       <div id="history-mode-banner" class="history-mode-banner" hidden>
@@ -427,25 +428,6 @@
       <div class="result-alert warn" role="note"><strong>暫行權限例外：</strong>普優瑪與力榮寄庫表目前仍可能開放「知道連結的任何人可編輯」。因權限由供應商維護，本次先不阻擋部署；工具仍會逐次檢查來源格式、資料日期與內容雜湊，但此項尚未完成正式權限驗收。</div>
     </section>
 
-    <section id="month-end-panel" class="panel month-end-panel" aria-labelledby="month-end-title" hidden>
-      <div class="section-heading">
-        <div><p class="eyebrow"><span class="stage-number" aria-hidden="true">月底</span> 結算驗證</p><h2 id="month-end-title">月底只結算，不產生採購建議</h2></div>
-        <p>核對成本耗用、採購額度、ERP差異與庫存橋接；不建立採購批次，也不占用採購額度。</p>
-      </div>
-      <div id="month-end-summary" class="summary-grid procurement-summary" aria-live="polite"></div>
-      <div id="month-end-alert" class="result-alert" role="status">完成資料解析後，這裡會顯示月底驗證結果。</div>
-      <div class="month-end-actions">
-        <button id="month-end-download-button" class="secondary-button" type="button" disabled>下載月底結算驗證報表</button>
-        <button id="month-end-confirm-button" class="primary-button" type="button" disabled>確認結算並寄送報表</button>
-        <button id="month-end-retry-email-button" class="secondary-button" type="button" disabled>重寄月底報表</button>
-      </div>
-      <p id="month-end-status" class="main-status" role="status">請先選擇「月底驗證」並完成必要資料。</p>
-      <details class="month-end-output-list">
-        <summary>查看報表內容</summary>
-        <ol><li>月底結算摘要</li><li>成本耗用明細</li><li>採購額度與承諾</li><li>庫存橋接驗證</li><li>採購與ERP差異</li><li>異常與待處理事項</li><li>下月參考缺口</li></ol>
-      </details>
-    </section>
-
     <div class="decision-query-entry"><a class="secondary-button" href="#decision-query-card"><span aria-hidden="true">⌕</span> 查詢商品採購原因</a></div>
     <section id="result-panel" class="panel results stage-panel stage-two-results" aria-labelledby="result-title" hidden>
       <div class="section-heading">
@@ -532,30 +514,6 @@
       </section>
     </section>
 
-    <section id="decision-query-card" class="panel decision-query" aria-labelledby="decision-query-title">
-      <div class="decision-heading"><div><p class="eyebrow">採購建議 · 原因查詢</p><h2 id="decision-query-title">商品採購判斷查詢</h2><p class="decision-intro">查詢商品為什麼有／沒有建議採購，包含建議量為0的品項。</p></div><span class="decision-readonly">唯讀查詢</span></div>
-      <div class="decision-source-box">
-        <div class="decision-controls decision-source-controls">
-          <label for="decision-source">查詢資料來源<select id="decision-source"><option value="latest">最新公司共用母批次</option><option value="current">目前開啟的批次</option></select></label>
-          <button id="decision-load" class="secondary-button" type="button">重新讀取來源</button>
-        </div>
-        <p id="decision-source-info" class="decision-source-info">等待公司登入後讀取最近一次共用母批次。</p>
-        <details class="decision-provenance"><summary>查看批次、主檔與規則版本</summary><p id="decision-provenance"></p></details>
-        <p class="decision-helper">使用原批次庫存快照，非即時ERP庫存。查詢不需重匯四檔，也不會更動正在操作的採購批次。</p>
-      </div>
-      <div class="decision-controls decision-filter-controls">
-        <label for="decision-keyword">品名／品號關鍵字<input id="decision-keyword" type="search" maxlength="200" placeholder="輸入品名或品號，例如 S22093" aria-describedby="decision-keyword-help"></label>
-        <label for="decision-supplier">供應商<select id="decision-supplier"><option value="">全部供應商</option></select></label>
-        <label for="decision-filter">判斷結果<select id="decision-filter"><option value="">全部結果</option><option value="positive">有建議採購</option><option value="zero">無建議採購</option><option value="review">資料／限制待確認</option><option value="default">使用預設供應週期</option></select></label>
-      </div>
-      <p id="decision-keyword-help" class="decision-helper">關鍵字採包含比對；只查指定品號時，可使用下方完整品號欄。</p>
-      <div class="decision-batch-field"><label for="decision-skus">批次完整品號<span class="decision-optional">選填</span><textarea id="decision-skus" rows="3" maxlength="12000" placeholder="S22093&#10;S22094" aria-describedby="decision-skus-help"></textarea></label><p id="decision-skus-help" class="decision-helper">支援換行、逗號或空白分隔，最多500個；精確比對完整品號，並套用上方篩選條件。</p></div>
-      <div class="decision-controls decision-actions"><button id="decision-search" class="primary-button" type="button">查詢</button><button id="decision-clear" class="secondary-button" type="button">清除條件</button></div>
-      <p id="decision-status" class="decision-status" role="status" aria-live="polite">來源讀取完成後，輸入條件並按查詢。</p>
-      <div id="decision-results" class="decision-results"></div>
-      <button id="decision-more" class="secondary-button" type="button" hidden>顯示更多結果</button>
-    </section>
-
     <section id="workflow-panel" class="panel workflow-panel stage-panel stage-three" aria-labelledby="workflow-title">
       <p id="calculation-master-source" class="result-alert source-provenance" role="status">尚未載入採購批次。</p>
       <div class="section-heading"><div><p class="eyebrow"><span class="stage-number" aria-hidden="true">5</span> 回匯・核准・ERP</p><h2 id="workflow-title">人工回匯、需要時異動與正式核准</h2></div><p>新品同意建議量時留白即可；人工量不符箱數時會提醒確認「仍採用人工量」，不會自動改量或硬性阻擋。待核准階段不寄信。</p></div>
@@ -566,6 +524,7 @@
           <p id="shared-draft-status">正在讀取公司共用草稿…</p>
           <div id="shared-draft-list" class="resume-draft-list"></div>
         </section>
+        <section class="resume-draft-group"><h4>跨月未完成批次</h4><p id="cross-month-status" role="status">登入後讀取跨月未完成批次。</p><div id="cross-month-list" class="resume-draft-list"></div></section>
         <section class="resume-draft-group" aria-labelledby="local-draft-title">
           <h4 id="local-draft-title">這台電腦的本機草稿</h4>
           <p>既有月中採購可直接按「發布協作草稿」，不需要重新計算。</p>
@@ -573,6 +532,8 @@
         </section>
       </aside>
       <div class="resume-file-row"><span>換電腦或已清除瀏覽器資料：</span><label id="restore-report-label" class="secondary-button file-button-inline">選擇先前下載的本批採購建議<input id="restore-report-file" type="file" accept=".xlsx"></label></div>
+      <p id="cross-month-context" class="result-alert" role="status" hidden></p>
+      <div id="workflow-operations">
       <ol class="workflow-progress" aria-label="回匯核准進度">
         <li id="workflow-step-download" data-status="waiting"><span>1</span><strong>下載本批建議</strong><small>在分批審核區複選單位並下載</small></li>
         <li id="workflow-step-first" data-status="locked"><span>2</span><strong>第一次人工回匯</strong><small>工具重新計算並下載覆核結果</small></li>
@@ -630,6 +591,76 @@
           <div id="erp-reconciliation-list" class="erp-reconciliation-list"></div>
         </section>
       </div>
+      </div>
+    </section>
+
+    <section id="month-end-panel" class="panel month-end-panel" data-legacy-month-end aria-labelledby="month-end-title" hidden>
+      <div class="section-heading">
+        <div><p class="eyebrow"><span class="stage-number" aria-hidden="true">月底</span> 結算驗證</p><h2 id="month-end-title">月底只結算，不產生採購建議</h2></div>
+        <p>核對成本耗用、採購額度、ERP差異與庫存橋接；不建立採購批次，也不占用採購額度。</p>
+      </div>
+      <div id="month-end-summary" class="summary-grid procurement-summary" aria-live="polite"></div>
+      <div id="month-end-alert" class="result-alert" role="status">完成資料解析後，這裡會顯示月底驗證結果。</div>
+      <div class="month-end-actions">
+        <button id="month-end-download-button" class="secondary-button" type="button" disabled>下載月底結算驗證報表</button>
+        <button id="month-end-confirm-button" class="primary-button" type="button" disabled>確認結算並寄送報表</button>
+        <button id="month-end-retry-email-button" class="secondary-button" type="button" disabled>重寄月底報表</button>
+      </div>
+      <p id="month-end-status" class="main-status" role="status">請先選擇「月底驗證」並完成必要資料。</p>
+      <details class="month-end-output-list">
+        <summary>查看報表內容</summary>
+        <ol><li>月底結算摘要</li><li>成本耗用明細</li><li>採購額度與承諾</li><li>庫存橋接驗證</li><li>採購與ERP差異</li><li>異常與待處理事項</li><li>下月參考缺口</li></ol>
+      </details>
+    </section>
+
+
+    <details id="closing-card" class="panel closing-card stage-panel">
+      <summary><span class="stage-number" aria-hidden="true">6</span> 月底結算驗證 <small>可跨月補做・與採購批次分開</small></summary>
+      <div class="closing-content">
+        <p>結算月份與採購月份分開。檔案只在本機讀取，不產生採購建議，也不改寫採購、核准或ERP；確認後僅保存該月成本摘要及版本紀錄。</p>
+        <div class="closing-grid"><label>結算月份＊<input id="closing-month" type="month"></label><p id="closing-cutoff" class="source-proof" role="status"></p></div>
+        <p>完整涵蓋當月的來源可沿用；庫存必須是該月底快照。欄位或截止日聲明不能取代來源內容核對。</p>
+        <button id="closing-reuse" type="button" class="secondary-button">帶入已載入資料供核對</button>
+        <div id="closing-sources" class="closing-grid"></div>
+        <div class="closing-grid"><label>月初庫存成本（選填）<input id="closing-opening" type="number" min="0" step="0.01"></label><label>當月供應商退貨成本（選填）<input id="closing-returns" type="number" min="0" step="0.01"></label></div>
+        <div class="closing-checks">
+          <label><input id="closing-complete" type="checkbox">已核對完整涵蓋當月的銷售、調撥與全部狀態採購（含已到貨及已結案），非只有未交清單</label>
+          <label><input id="closing-stock" type="checkbox">已核對庫存為該月底快照，非目前庫存；未交及寄庫亦為該截止時點</label>
+          <label><input id="closing-basis" type="checkbox">已核對商品成本版本與來源日期；不明成本或未取得寄庫會在報表揭露</label>
+        </div>
+        <button id="closing-run" type="button" class="primary-button">執行月底結算驗證</button>
+        <p id="closing-status" class="main-status" role="status" aria-live="polite">請選擇結算月份並準備資料。</p>
+        <div id="closing-result" hidden>
+          <div id="closing-summary" class="summary-grid"></div>
+          <p id="closing-warnings" class="result-alert"></p>
+          <label>結算／修訂原因＊<input id="closing-reason" type="text" maxlength="300" placeholder="例如：補做11月底結算；修訂時請說明差異"></label>
+          <p id="closing-previous" class="source-proof"></p>
+          <div class="closing-actions"><button id="closing-download" type="button" class="secondary-button">下載結算報表</button><button id="closing-confirm" type="button" class="primary-button">確認結算並寄送報表</button><button id="closing-retry" type="button" class="secondary-button" hidden>只重寄本次已確認報表</button></div>
+        </div>
+      </div>
+    </details>
+    <section id="decision-query-card" class="panel decision-query" aria-labelledby="decision-query-title">
+      <div class="decision-heading"><div><p class="eyebrow">採購建議 · 原因查詢</p><h2 id="decision-query-title">商品採購判斷查詢</h2><p class="decision-intro">查詢商品為什麼有／沒有建議採購，包含建議量為0的品項。</p></div><span class="decision-readonly">唯讀查詢</span></div>
+      <div class="decision-source-box">
+        <div class="decision-controls decision-source-controls">
+          <label for="decision-source">查詢資料來源<select id="decision-source"><option value="latest">最新公司共用母批次</option><option value="current">目前開啟的批次</option></select></label>
+          <button id="decision-load" class="secondary-button" type="button">重新讀取來源</button>
+        </div>
+        <p id="decision-source-info" class="decision-source-info">等待公司登入後讀取最近一次共用母批次。</p>
+        <details class="decision-provenance"><summary>查看批次、主檔與規則版本</summary><p id="decision-provenance"></p></details>
+        <p class="decision-helper">使用原批次庫存快照，非即時ERP庫存。查詢不需重匯四檔，也不會更動正在操作的採購批次。</p>
+      </div>
+      <div class="decision-controls decision-filter-controls">
+        <label for="decision-keyword">品名／品號關鍵字<input id="decision-keyword" type="search" maxlength="200" placeholder="輸入品名或品號，例如 S22093" aria-describedby="decision-keyword-help"></label>
+        <label for="decision-supplier">供應商<select id="decision-supplier"><option value="">全部供應商</option></select></label>
+        <label for="decision-filter">判斷結果<select id="decision-filter"><option value="">全部結果</option><option value="positive">有建議採購</option><option value="zero">無建議採購</option><option value="review">資料／限制待確認</option><option value="default">使用預設供應週期</option></select></label>
+      </div>
+      <p id="decision-keyword-help" class="decision-helper">關鍵字採包含比對；只查指定品號時，可使用下方完整品號欄。</p>
+      <div class="decision-batch-field"><label for="decision-skus">批次完整品號<span class="decision-optional">選填</span><textarea id="decision-skus" rows="3" maxlength="12000" placeholder="S22093&#10;S22094" aria-describedby="decision-skus-help"></textarea></label><p id="decision-skus-help" class="decision-helper">支援換行、逗號或空白分隔，最多500個；精確比對完整品號，並套用上方篩選條件。</p></div>
+      <div class="decision-controls decision-actions"><button id="decision-search" class="primary-button" type="button">查詢</button><button id="decision-clear" class="secondary-button" type="button">清除條件</button></div>
+      <p id="decision-status" class="decision-status" role="status" aria-live="polite">來源讀取完成後，輸入條件並按查詢。</p>
+      <div id="decision-results" class="decision-results"></div>
+      <button id="decision-more" class="secondary-button" type="button" hidden>顯示更多結果</button>
     </section>
 
     <section class="panel rules-panel" aria-labelledby="rules-title">
@@ -686,24 +717,26 @@
   <script src="xlsx-style-runtime.js?v=20260930-month-end-r1"></script>
   <script src="../inventory/assets/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="core.js?v=20261130-procurement-decision-query-r3"></script>
+  <script src="core.js?v=20261201-procurement-cross-month-r1"></script>
   <script src="seasonal-model.js?v=20260918-seasonal-spring-r1"></script>
-  <script src="master-source-guard.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="google-sources.js?v=20261130-procurement-decision-query-r3"></script>
+  <script src="master-source-guard.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="google-sources.js?v=20261201-procurement-cross-month-r1"></script>
   <script src="../store-transfer/core.js?v=20261027-activity-transfer-r6"></script>
   <script src="../store-transfer/activity.js?v=20261130-sku-keyword-r1"></script>
-  <script src="activity-planning.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="shortage-batch.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="activity-period.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="activity-registry.js?v=20261130-procurement-decision-query-r3"></script>
+  <script src="activity-planning.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="shortage-batch.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="activity-period.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="activity-registry.js?v=20261201-procurement-cross-month-r1"></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="guidance.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="puyouma-order.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="puyouma-order-ui.js?v=20261130-procurement-decision-query-r3"></script>
+  <script src="guidance.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="puyouma-order.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="puyouma-order-ui.js?v=20261201-procurement-cross-month-r1"></script>
   <script src="../store-transfer/core.js?v=20261130-sku-keyword-r1"></script>
   <script src="../store-transfer/new-products-core.js?v=20261116-new-product-allocation-r3"></script>
-  <script src="decision-query.js?v=20261130-procurement-decision-query-r3"></script>
-  <script src="app.js?v=20261130-procurement-decision-query-r3"></script>
+  <script src="decision-query.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="workflow-period.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="month-end.js?v=20261201-procurement-cross-month-r1"></script>
+  <script src="app.js?v=20261201-procurement-cross-month-r1"></script>
 </body>
 </html>

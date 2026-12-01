@@ -330,8 +330,8 @@
   Cache-Control: public, max-age=31536000, immutable
 
 
-/homepage/20261130-decision-query-entry-r3.js
+/homepage/20261201-cross-month-entry-r1.js
   Cache-Control: public, max-age=31536000, immutable
 
-/homepage/20261130-decision-query-entry-r3.css
+/homepage/20261201-cross-month-entry-r1.css
   Cache-Control: public, max-age=31536000, immutable
