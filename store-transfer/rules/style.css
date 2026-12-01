@@ -36,7 +36,7 @@
 .saved-keyword-preview p { margin: .8rem 0; color: #496879; }
 .saved-keyword-preview-scroll { max-height: 360px; overflow: auto; border: 1px solid #c9dde3; border-radius: 12px; background: #fff; }
 .saved-keyword-preview-scroll table { min-width: 620px; margin: 0; }
-.save-panel { position: sticky; bottom: 1rem; z-index: 3; box-shadow: 0 10px 30px rgb(0 0 0 / 12%); }
+.save-panel { position: static; box-shadow: 0 10px 30px rgb(0 0 0 / 12%); }
 .version-warning { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px max(24px, calc((100vw - 1280px) / 2)); border-bottom: 1px solid #c88b1d; background: #fff4d6; color: var(--navy, #153f63); box-shadow: 0 8px 24px rgba(30,54,74,.14); }
 .version-warning[hidden] { display: none; }
 .version-warning strong { display: block; margin-bottom: 4px; }
@@ -52,3 +52,17 @@
 
 /* Conditional fields must respect hidden even when the group uses display:grid. */
 .field-group[hidden], .store-checkboxes[hidden] { display: none !important; }
+
+.bulk-panel { min-width: 0; }
+.bulk-panel p, .bulk-panel td { overflow-wrap: anywhere; }
+.bulk-file-label { display: grid; gap: .5rem; color: var(--navy); font-weight: 750; }
+.bulk-file-label input { width: 100%; max-width: 100%; min-height: 44px; padding: .65rem; box-sizing: border-box; border: 1px solid #aac5ce; border-radius: 11px; font: inherit; background: white; }
+.bulk-table-wrap { max-height: 24rem; margin: 1rem 0; overflow: auto; }
+.bulk-table-wrap table { min-width: 600px; }
+.bulk-table-wrap td { vertical-align: top; white-space: normal; max-width: 360px; }
+.bulk-invalid { background: #fff1ee; }
+.bulk-help { margin-top: 1rem; line-height: 1.65; }
+.bulk-help summary { cursor: pointer; min-height: 44px; color: var(--blue); font-weight: 750; }
+.bulk-help li + li { margin-top: .5rem; }
+.bulk-panel [hidden] { display: none !important; }
+@media (max-width: 760px) { .bulk-panel .action-row { display: grid; } .bulk-panel button { width: 100%; white-space: normal; } }

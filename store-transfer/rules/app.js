@@ -1,12 +1,12 @@
 (function () {
   "use strict";
 
-  const APP_VERSION = "20261130-sku-keyword-r1";
+  const APP_VERSION = "20261201-bulk-exclusions-r1";
   const GOOGLE_READ_SCOPE = "openid email https://www.googleapis.com/auth/drive.readonly";
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const STORE_ORDER = ["R00", "R01", "R03", "R06", "R07", "R10"];
   const $ = (id) => document.getElementById(id);
-  const state = { config: null, version: 0, exclusions: [], rules: [], dirty: false, googleTokenClient: null, googleAccessToken: "", masterBySku: null, keywordPreviewKey: "", runtimeOutdated: false, latestRuntimeVersion: "" };
+  const state = { config: null, version: 0, exclusions: [], rules: [], dirty: false, googleTokenClient: null, googleAccessToken: "", masterBySku: null, keywordPreviewKey: "", runtimeOutdated: false, latestRuntimeVersion: "", ready: false, saving: false, bulkEpoch: 0, bulkBusy: false, bulkPreview: null, bulkStaged: false };
 
   async function api(path, options = {}) {
     const response = await fetch(`/api/store-transfer${path}`, { cache: "no-store", headers: { Accept: "application/json", ...(options.body ? { "Content-Type": "application/json" } : {}) }, ...options });
@@ -20,15 +20,16 @@
     if (state.runtimeOutdated) return false;
     try {
       const response = await fetch(`version.json?check=${Date.now()}`, { cache: "no-store", credentials: "same-origin" });
-      if (!response.ok) return true;
+      if (!response.ok) throw new Error("版本資訊暫時無法確認，請稍後重試；目前資料保留。");
       const manifest = await response.json();
       const latest = String(manifest?.version || "").trim();
-      if (!latest || latest === APP_VERSION) return true;
+      if (!latest) throw new Error("版本資訊不完整，請稍後重試；目前資料保留。");
+      if (latest === APP_VERSION) return true;
       state.runtimeOutdated = true; state.latestRuntimeVersion = latest;
       $("version-warning").hidden = false; document.body.classList.add("runtime-outdated");
       $("page-status").textContent = "已有新版周調撥規則頁，本分頁已停止操作。";
       return false;
-    } catch (_) { return true; }
+    } catch (error) { $("page-status").textContent = error.message || "版本資訊暫時無法確認，請稍後重試。"; return false; }
   }
 
   function normalizedSku(value) { return String(value || "").normalize("NFKC").trim().toUpperCase(); }
@@ -175,6 +176,7 @@
   }
 
   function addRule() {
+    if (!state.ready || state.saving || state.runtimeOutdated) return;
     try {
       const name = $("rule-name").value.trim(); if (!name) throw new Error("請填寫規則名稱。");
       const matchType = $("match-type").value; const sku = normalizedSku($("rule-sku").value); const productName = $("rule-product-name").value.trim(); const keywordValues = keywords();
@@ -226,6 +228,7 @@
   }
 
   function ruleListAction(event) {
+    if (!state.ready || state.saving || state.runtimeOutdated) return;
     const previewButton = event.target.closest("button[data-preview-rule]"); if (previewButton) { toggleSavedKeywordPreview(previewButton); return; }
     const button = event.target.closest("button[data-index]"); if (!button) return;
     const collection = button.dataset.toggleKind === "hard" || button.dataset.deleteKind === "hard" ? state.exclusions : state.rules; const index = Number(button.dataset.index);
@@ -235,14 +238,67 @@
   }
 
   async function saveRules() {
-    if (!(await checkRuntimeVersion())) return;
+    if (!state.ready || state.saving || state.bulkBusy || !(await checkRuntimeVersion())) return;
+    if (state.saving || state.bulkBusy) return;
     const changeReason = $("change-reason").value.trim(); if (!changeReason) { $("save-status").textContent = "請填寫本次修改原因。"; $("change-reason").focus(); return; }
-    $("save-rules").disabled = true; $("save-status").textContent = "正在儲存公司共用周調撥規則…";
+    state.saving = true; renderBulk(); $("save-rules").disabled = true; $("save-status").textContent = "正在儲存公司共用周調撥規則…";
     try {
       const payload = await api("/applicability-rules", { method: "PUT", body: JSON.stringify({ expectedVersion: state.version, changeReason, transferExclusions: state.exclusions, applicabilityRules: state.rules }) });
       state.version = payload.version; state.exclusions = payload.transferExclusions; state.rules = payload.applicabilityRules; state.dirty = false; $("change-reason").value = ""; renderRules();
       $("page-status").textContent = `公司共用規則v${payload.version}・更新者${payload.updatedBy}`; $("save-status").textContent = "周調撥規則已儲存；下次重新產生批次時生效。";
+      if (state.bulkStaged) { bulkStatus("批次排除規則已儲存，下次新產生調撥計算時生效；既有批次不變。"); state.bulkStaged = false; }
     } catch (error) { $("save-rules").disabled = false; $("save-status").textContent = `儲存失敗：${error.message}`; }
+    finally { state.saving = false; renderBulk(); }
+  }
+
+  function bulkSignature() { return JSON.stringify([state.version, state.exclusions]); }
+  function bulkStatus(message, error = false) { $("bulk-status").textContent = message; $("bulk-status").classList.toggle("error", error); }
+  function renderBulk() {
+    $("bulk-read").disabled = !state.ready || state.saving || state.bulkBusy || !$("bulk-file").files?.length;
+    $("bulk-apply").disabled = !state.ready || state.saving || state.bulkBusy || !state.bulkPreview?.canAdd;
+    $("bulk-preview-wrap").hidden = !state.bulkPreview;
+    if (!state.bulkPreview) { $("bulk-rows").replaceChildren(); return; }
+    const preview = state.bulkPreview;
+    $("bulk-summary").textContent = `共${preview.rows.length}列；可新增${preview.additions.length}筆、略過${preview.skipped}筆、異常${preview.errors}筆。`;
+    $("bulk-rows").innerHTML = preview.rows.map(row => `<tr class="bulk-${row.kind}"><td>${row.row}</td><td>${escapeHtml(row.sku || "—")}</td><td>${escapeHtml(row.name || "—")}</td><td>${escapeHtml(row.message)}</td></tr>`).join("");
+  }
+  function clearBulk() {
+    state.bulkEpoch++; state.bulkPreview = null;
+    $("bulk-file").value = ""; renderBulk(); bulkStatus("尚未匯入。選檔後按「匯入並核對」，不會自動儲存。");
+  }
+  async function readBulk() {
+    if (!state.ready || state.saving || state.bulkBusy) return;
+    const file = $("bulk-file").files?.[0]; if (!file) return;
+    const epoch = ++state.bulkEpoch, signature = bulkSignature();
+    state.bulkBusy = true; state.bulkPreview = null; renderBulk(); bulkStatus("正在讀取檔案並核對商品主檔…如需Google授權，請使用目前公司帳號。");
+    try {
+      if (!(await checkRuntimeVersion())) throw Error("版本尚未確認，請查看頁面上方訊息後重試；既有內容保留。");
+      if (file.size > TransferBulkImport.MAX_BYTES) throw Error("檔案超過5MB，請分批準備清單。");
+      const entries = TransferBulkImport.readFile(await file.arrayBuffer(), file.name, XLSX);
+      const master = await loadLatestProductMaster();
+      if (epoch !== state.bulkEpoch) return;
+      if (signature !== bulkSignature()) throw Error("核對期間排除規則已變更，請重新匯入並核對；原修改保留。");
+      const preview = TransferBulkImport.plan(entries, master, state.exclusions);
+      state.bulkPreview = {...preview, signature};
+      bulkStatus(preview.errors ? "有異常列，整批尚未加入。請修正檔案後重新匯入。" : preview.capacity ? "加入後會超過硬性排除清單總上限500筆，請先整理既有規則。" : preview.canAdd ? "核對完成。請確認下方明細，再按「確認加入待儲存排除清單」。" : "全部品號皆已存在或重複，無須再次加入或儲存。", !!preview.errors || preview.capacity);
+    } catch (error) { if (epoch === state.bulkEpoch) bulkStatus(`匯入未完成：${error.message}`, true); }
+    finally { state.bulkBusy = false; renderBulk(); }
+  }
+  async function applyBulk() {
+    if (!state.ready || state.saving || state.bulkBusy || !state.bulkPreview?.canAdd) return;
+    const preview = state.bulkPreview;
+    if (!(await checkRuntimeVersion())) return;
+    if (preview !== state.bulkPreview || state.saving || state.bulkBusy) return;
+    if (preview.signature !== bulkSignature()) { state.bulkPreview = null; renderBulk(); bulkStatus("排除清單已變更，請重新匯入並核對；既有修改保留。", true); return; }
+    state.exclusions.unshift(...preview.additions); state.bulkStaged = true; markDirty(); renderRules();
+    state.bulkPreview = null; $("bulk-file").value = ""; renderBulk();
+    bulkStatus(`已加入${preview.additions.length}筆待儲存排除規則，尚未生效。請在頁面下方填寫修改原因並儲存。`);
+  }
+  function downloadBulkTemplate() {
+    const workbook = XLSX.utils.book_new(), sheet = XLSX.utils.aoa_to_sheet([["ERP品號"]]);
+    sheet["!cols"] = [{wch:24}]; XLSX.utils.book_append_sheet(workbook, sheet, "排除品號");
+    XLSX.writeFile(workbook, "周調撥排除品號範本.xlsx");
+    bulkStatus("範本已產生。請將完整品號以文字格式填在ERP品號欄，每列一筆，再匯入核對。");
   }
 
   async function init() {
@@ -250,7 +306,7 @@
       if (!(await checkRuntimeVersion())) return;
       const [config, payload] = await Promise.all([api("/config"), api("/applicability-rules")]); state.config = config; state.version = payload.version; state.exclusions = payload.transferExclusions || []; state.rules = payload.applicabilityRules || [];
       if (config.role === "store") throw new Error("此頁只限總部周調撥帳號使用。");
-      $("account-badge").textContent = `${config.email}・${config.role === "admin" ? "最高權限" : "總部"}`; setupStores(); setupDateSelectors(); resetForm(); renderRules();
+      $("account-badge").textContent = `${config.email}・${config.role === "admin" ? "最高權限" : "總部"}`; setupStores(); setupDateSelectors(); resetForm(); renderRules(); state.ready = true; renderBulk();
       $("page-status").textContent = `公司共用規則v${payload.version}・更新${String(payload.updatedAt).replace("T", " ").slice(0, 19)}・${payload.updatedBy}`;
     } catch (error) { $("page-status").textContent = `無法載入：${error.message}`; $("page-status").classList.add("error"); }
   }
@@ -261,14 +317,21 @@
   $("reload-latest-button").addEventListener("click", () => { const url = new URL(location.href); url.searchParams.set("deploy", state.latestRuntimeVersion || Date.now()); location.replace(url.toString()); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRuntimeVersion(); }); window.addEventListener("focus", checkRuntimeVersion); window.setInterval(checkRuntimeVersion, 5 * 60 * 1000);
   window.addEventListener("beforeunload", (event) => { if (!state.dirty) return; event.preventDefault(); event.returnValue = ""; });
-  init();
+  $("bulk-file").addEventListener("change", () => { state.bulkEpoch++; state.bulkPreview = null; renderBulk(); bulkStatus("已選檔。下一步：按「匯入並核對」，檔案不會上傳。"); });
+  $("bulk-read").addEventListener("click", readBulk); $("bulk-apply").addEventListener("click", applyBulk);
+  $("bulk-clear").addEventListener("click", clearBulk); $("bulk-template").addEventListener("click", downloadBulkTemplate);
+  renderBulk(); init();
 
   // Read-only readiness for the shared guide; no calculation or write is performed here.
-  globalThis.CompanyGuidance?.register({ statuses: '#page-status,#form-status,#save-status', resolve() {
+  globalThis.CompanyGuidance?.register({ statuses: '#page-status,#form-status,#save-status,#bulk-status', resolve() {
     const S=globalThis.CompanyGuidance.step;
     if (state.config?.role==='store') return S('目前帳號無總部規則管理權限', '請返回本店調撥流程；共用規則由總部處理。', '#page-status');
-    if (!state.config) return S('先確認規則與權限', '請查看公司規則載入訊息。', '#page-status');
+    if (!state.ready) return S('先確認規則與權限', '請查看公司規則載入訊息。', '#page-status');
+    if (state.saving) return S('正在儲存周調撥規則', '請等待儲存結果，目前不能加入或修改規則。', '#save-status');
+    if (state.bulkBusy) return S('正在核對匯入清單', '請查看批次匯入區進度，不會自動儲存。', '#bulk-status');
+    if (state.bulkPreview) return S('確認批次匯入結果', '請查看異常與略過原因；無異常才可加入待儲存清單。', '#bulk-status');
     if (state.dirty) return S('核對待存規則與修改原因', '加入規則不代表已保存；請檢查適用門市、期間及原因，再自行儲存。', '#change-reason');
+    if ($('bulk-file').files?.length) return S('已選取排除品號檔案', '按匯入並核對，先確認品名及異常，再加入待儲存清單。', '#bulk-read');
     return S('查找商品，再確認規則範圍', '需要新增時先確認命中商品；無修改時不需重複儲存。', '#new-rule-title');
   }});
 })();

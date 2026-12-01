@@ -56,3 +56,16 @@ it('原品名關鍵字與精準品號仍可接續，過期規則版本及非總�
  const before=sql.prepare('SELECT * FROM procurement_rules_current').get();
  await expect(save(rule,email.R00)).rejects.toThrow();await expect(save(rule,hq,1)).rejects.toThrow(/更新/);expect(sql.prepare('SELECT * FROM procurement_rules_current').get()).toEqual(before);
 });
+
+it('批次精準排除保存僅更新規則及一筆歷史，保留一般規則與原批次／ERP；衝突零寫入',async()=>{
+ const current=await(await call('/applicability-rules')).json(),before=await detail();
+ const old=JSON.parse(sql.prepare('SELECT payload FROM procurement_rules_current WHERE id=1').get().payload);
+ const count=()=>sql.prepare('SELECT count(*) AS n FROM procurement_rules_history').get().n, n=count();
+ const body={expectedVersion:current.version,changeReason:'合成批次匯入',transferExclusions:[...current.transferExclusions,{sku:'TEST-BULK-01',productName:'合成排除',enabled:true}],applicabilityRules:current.applicabilityRules};
+ expect((await call('/applicability-rules','PUT',body)).status).toBe(200);
+ old.storeInventory.applicabilityRules ??= [];
+ const next=JSON.parse(sql.prepare('SELECT payload FROM procurement_rules_current WHERE id=1').get().payload);
+ delete old.storeInventory.transferExclusions;delete next.storeInventory.transferExclusions;
+ expect(next).toEqual(old);expect(count()).toBe(n+1);expect(await detail()).toEqual(before);
+ const saved=sql.prepare('SELECT * FROM procurement_rules_current').get();await expect(call('/applicability-rules','PUT',body)).rejects.toThrow(/更新/);expect(sql.prepare('SELECT * FROM procurement_rules_current').get()).toEqual(saved);expect(count()).toBe(n+1);
+});
