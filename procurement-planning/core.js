@@ -3,7 +3,7 @@
 
   const LOCKED_RULES = Object.freeze({
     netDemandFormula: "MAX(總部需求＋逐店扣除調撥後庫存的門市需求－調撥後總部可用庫存－已採購未到貨, 0)",
-    releaseRule: "月初依熱銷70%、穩定50%、低銷0%分批釋放；月中與月底依最新缺口重新計算。",
+    releaseRule: "月初依熱銷70%、穩定50%、低銷0%分批釋放；國外低銷到貨前有缺貨且到貨後仍有需求時完整釋放，不追加到貨前流失量；月中與月底依最新缺口重新計算。",
     consignmentRule: "工廠寄倉可拉貨量不得扣減淨採購需求；只用於供貨分配、交期核對與缺貨警示。",
     shortageAction: "寄倉現貨與可按時完成量不足時，顯示缺貨警示並新增寄庫單；不提供改向其他供應商採購。",
     pendingPurchaseRule: "採購單每次完整重匯；新單視為草稿不占用，主管審核與未結案部分到貨只扣未交量，已結案或全部到貨不再扣未到貨。",
@@ -3040,6 +3040,17 @@
     return { rawNeed, firstShortageDate, firstAfterArrivalShortageDate, lostQty, lostByStore, soldBeforeArrival, stockAtArrival, forecastAfterArrival, undatedPendingQty, endDate, arrivalDate, backorderQty: Number(backorderQty), endingBalanceWithoutNewOrder: hq + remainingStores, safetyQty: Number(safetyQty) };
   }
 
+  // Month-start staging may wait only while the existing supply covers the arrival gap.
+  function resolveForeignReleaseProtection({ checkpoint, tier, releaseRate, rawNeed, firstShortageDate, arrivalDate, leadDays }) {
+    const applied = checkpoint === "month-start" && tier === "低銷" && releaseRate === 0
+      && Number(leadDays) > 0 && Number(rawNeed) > 0
+      && !!parseDateValue(firstShortageDate) && !!parseDateValue(arrivalDate)
+      && parseDateValue(firstShortageDate) < parseDateValue(arrivalDate);
+    return { policy: "foreign-low-sales-gap-v1", applied, originalRate: releaseRate,
+      effectiveRate: applied ? 1 : releaseRate, firstShortageDate: firstShortageDate || "", arrivalDate,
+      reason: applied ? "國外低銷商品已有到貨前缺貨預估，月初改依到貨後有效需求完整釋放；到貨前流失需求不追加" : "" };
+  }
+
   function applyForeignSupplyWindows(result, input) {
     const rule = input.springFestivalRule || DEFAULT_SPRING_FESTIVAL_RULE;
     const sourceProfiles = new Map();
@@ -3075,7 +3086,10 @@
       const common = { asOfDate: result.asOfDate, arrivalDate: dates.arrival, inventoryQty: row.inventoryQty, storeInventory: row.storeInventoryByCode, deliveries: pending.bySku.get(row.sku)?.deliveries || [], dailyDemand, safetyQty: row.safetyStockQty, safetyByStore: Object.fromEntries(Object.entries(row.storeDailyByCode || {}).map(([code, qty]) => [code, storeTargetQty(qty, row.tier)])), hqSafetyQty: row.hqDailyQty * row.safetyBufferDays, backorderQty };
       const normal = planForeignSupplyWindow({ ...common, endDate: dates.normalEnd });
       const spring = dates.springRelevant && dates.arrival < dates.postFestivalArrival ? planForeignSupplyWindow({ ...common, endDate: dates.postFestivalArrival }) : null;
-      const normalReleased = normal.rawNeed * row.releaseRate;
+      const releaseProtection = resolveForeignReleaseProtection({ checkpoint: result.checkpoint, tier: row.tier,
+        releaseRate: row.releaseRate, rawNeed: normal.rawNeed, firstShortageDate: normal.firstShortageDate,
+        arrivalDate: dates.arrival, leadDays: row.supplierLeadDays });
+      const normalReleased = normal.rawNeed * releaseProtection.effectiveRate;
       const required = Math.max(normalReleased, spring?.rawNeed || 0);
       const base = spring?.rawNeed > 0 ? Math.ceil(required) : roundSuggestedQuantity(required, row.recommendationScore);
       const packed = roundByPack(base, row.packSize, 0, row.reviewDays + row.supplierLeadDays);
@@ -3084,6 +3098,7 @@
       const previous = row.suggestedPurchaseQty;
       row.standardSuggestedPurchaseQty = roundByPack(roundSuggestedQuantity(normalReleased, row.recommendationScore), row.packSize, 0, row.reviewDays + row.supplierLeadDays).quantity;
       row.standardRawPurchaseQty = normal.rawNeed; row.standardReleasedPurchaseQty = normalReleased;
+      row.releaseProtection = releaseProtection; row.effectiveReleaseRate = releaseProtection.effectiveRate;
       row.effectiveSupplierLeadDays = Math.round((dateToUtcMs(dates.arrival) - dateToUtcMs(result.asOfDate)) / 86400000);
       row.rawPurchaseQty = Math.max(normal.rawNeed, spring?.rawNeed || 0); row.releasedPurchaseQty = required;
       row.baseSuggestedPurchaseQty = base; row.suggestedPurchaseQty = packed.quantity; row.suggestedPurchaseAmount = packed.quantity * row.unitCost;
@@ -3096,9 +3111,11 @@
       row.springFestivalUncoveredRawQty = spring?.rawNeed || 0;
       row.activityDemandAdditionalSuggestedQty = 0; row.activityDemandAdditionalRawQty = 0;
       row.recommendationSource = dates.springRelevant ? "一般需求；春節供應空窗保障" : "一般需求；依到貨日重估";
+      if (releaseProtection.applied) row.recommendationSource += "；國外低銷供應空窗保護（月初0%→100%）";
       const detail = spring || normal;
       row.supplyWindow = { policy: "supply-window-v1", ...dates, protectionEnd: spring ? dates.postFestivalArrival : dates.normalEnd, ...detail, backlogStatus: explicit == null && input.backordersConfirmed !== true ? "未提供其他有效欠單，建議未包含；請覆核" : "已確認其他有效欠單", originalSuggestedQty: previous, normalSuggestedQty: row.standardSuggestedPurchaseQty, finalSuggestedQty: packed.quantity, projectedSupplyGapDate: projected.firstAfterArrivalShortageDate, projectedAvailableUntil: projected.firstAfterArrivalShortageDate ? addDays(projected.firstAfterArrivalShortageDate, -1) : `至少${projectionEnd}`, activityTimelineApplied: Boolean(row.supplyActivityDaily), allocationNote: "總倉可支援門市的數量推估；實際調撥到店日須另核對" };
       delete row.supplyActivityDaily;
+      if (releaseProtection.applied) row.supplyStatus += `；${releaseProtection.reason}`;
       row.supplyStatus += `；預估到貨${dates.arrival}，保障至${row.supplyWindow.protectionEnd}；到貨前預估流失${detail.lostQty.toFixed(1)}件（不轉為欠單）${row.supplyWindow.backlogStatus.startsWith("未提供") ? "；其他有效欠單待確認" : ""}${detail.undatedPendingQty ? "；未到貨日期待確認，不作及時供應抵扣" : ""}`;
       if (row.activityPlanning) { row.activityPlanning.expectedArrival = dates.arrival; row.activityPlanning.expectedProductionArrival = dates.arrival; row.activityPlanning.supplyWindowApplied = true; }
     }
@@ -4946,7 +4963,7 @@
       "調撥提交中": row.transferSubmittedQty,
       "發貨在途": row.transferInTransitQty,
       "未進位淨採購需求": row.rawPurchaseQty,
-      "本次釋放率": row.releaseRate,
+      "本次釋放率": row.effectiveReleaseRate ?? row.releaseRate,
       "釋放後未取整需求": row.releasedPurchaseQty,
       "春節備貨規則": row.springFestivalApplied ? "是" : "否",
       "春節停工開始日": row.springFestivalClosureStart || "",
@@ -5282,7 +5299,7 @@
       ["銷售日期檢核", recommendations.salesDateStatus, recommendations.salesDateGapDays == null ? "未辨識" : `相差${recommendations.salesDateGapDays}天`],
       ["工廠寄倉目標", `${recommendations.factoryTargetDays}天`],
       ["採購時點", recommendations.checkpoint === "mid-month" ? "月中採購" : recommendations.checkpoint === "month-end" ? "月底驗證" : "月初採購"],
-      ["分批釋放規則", recommendations.checkpoint === "month-start" ? "熱銷70%／穩定50%／低銷0%" : "依本次最新缺口100%重算"],
+      ["分批釋放規則", recommendations.checkpoint === "month-start" ? "熱銷70%／穩定50%／低銷0%；國外低銷到貨前有缺貨且到貨後有需求時完整釋放，詳建議來源" : "依本次最新缺口100%重算"],
       ["採購流程", recommendations.meta?.workflowLabel || "一般採購建議"],
       ["固定來源模式", recommendations.meta?.sourceMode || "未標示"],
       ...(recommendations.meta?.masterSource ? [
@@ -6003,7 +6020,7 @@
     PROCUREMENT_POLICY,
     SUPPLIER_RULES,
     DEFAULT_SPRING_FESTIVAL_RULE,
-    resolveForeignSupplyDates, planForeignSupplyWindow, applyForeignSupplyWindows,
+    resolveForeignSupplyDates, planForeignSupplyWindow, applyForeignSupplyWindows, resolveForeignReleaseProtection,
     PRIMARY_SUPPLIERS,
     FULL_CONSIGNMENT_RETURN_REASON,
     normalizeText,

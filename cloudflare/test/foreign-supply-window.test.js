@@ -96,3 +96,22 @@ it('公司規則讀取失敗／缺版本時停止採用，不把上次快取當�
  sandbox.fetch=async()=>({ok:false,status:503,json:async()=>({error:'規則服務暫時失敗'})});await expect(sandbox.loadProcurementRules()).rejects.toThrow(/暫時失敗/);
  sandbox.fetch=async()=>({ok:true,json:async()=>({version:4,rules:{springFestival:rule}})});await sandbox.loadProcurementRules();expect(state.procurementRulesVersion).toBe(4);expect(state.procurementRules.springFestival.mode).toBe('supply-window-v1');
 });
+
+
+describe('月初國外低銷供應空窗保護',()=>{
+ const base={checkpoint:'month-start',tier:'低銷',releaseRate:0,rawNeed:11.36,leadDays:70,firstShortageDate:'2027-01-01',arrivalDate:'2027-05-02'};
+ it('已有到貨前缺口才完整釋放，不新增流失欠單',()=>{expect(c.resolveForeignReleaseProtection(base)).toMatchObject({applied:true,originalRate:0,effectiveRate:1});});
+ it.each([{rawNeed:0},{firstShortageDate:''},{firstShortageDate:'2027-05-02'},{firstShortageDate:'2027-05-03'},{arrivalDate:''},{tier:'穩定',releaseRate:0.5},{checkpoint:'mid-month',releaseRate:1},{leadDays:0}])('保持可等待、零需求或其他原分批規則 %j',change=>{expect(c.resolveForeignReleaseProtection({...base,...change}).applied).toBe(false);});
+ it('沿正式計算與Excel往返；國內商品不套用例外',()=>{
+  const input=source();input.asOfDate=input.orderDate='2026-12-01';
+  const sales=[['銷別','結帳時間','貨號','品名','銷售量','實收金額','開單倉編號','開單倉名稱']];
+  for(let i=0;i<84;i+=14){const d=new Date(Date.UTC(2026,10,30)-i*86400000).toISOString().slice(0,10);for(const sku of ['N001','N002'])sales.push(['銷貨',d+' 12:00:00',sku,'合成商品',sku==='N001'?1:100,sku==='N001'?100:10000,'T00','總倉']);}
+  input.salesReports=[c.parseSalesWorkbook(workbook(sales),X)];
+  input.inventory=c.parseInventoryWorkbook(workbook([['店倉編號','貨號','實際庫存'],['T00','N001',4],['T00','N002',4]]),X);
+  const before=JSON.stringify(input.inventory.records),r=c.buildProcurementRecommendations(input),foreign=r.rows.find(x=>x.sku==='N001'),domestic=r.rows.find(x=>x.sku==='N002');
+  expect(foreign.tier).toBe('低銷');expect(foreign.releaseProtection.applied).toBe(true);expect(foreign.releaseRate).toBe(0);expect(foreign.effectiveReleaseRate).toBe(1);expect(foreign.suggestedPurchaseQty).toBe(Math.ceil(foreign.rawPurchaseQty));expect(domestic.releaseProtection).toBeUndefined();expect(JSON.stringify(input.inventory.records)).toBe(before);
+  const output=c.buildRecommendationWorkbook(r,X),round=X.read(X.write(output,{type:'array',bookType:'xlsx'}),{type:'array',cellDates:true,cellStyles:true,nodim:true});
+  const rows=X.utils.sheet_to_json(round.Sheets['03D_其它供應商']);expect(rows.find(x=>x['ERP品號']==='N001')['本次釋放率']).toBe(1);expect(rows.find(x=>x['ERP品號']==='N001')['建議來源']).toContain('供應空窗保護');
+  const first=c.reviewReturnedWorkbook(round,X,{baselineBySku:new Map(r.rows.map(x=>[x.sku,x])),allowedSkuSet:new Set(r.rows.map(x=>x.sku))});expect(first.errors).toHaveLength(0);expect(first.rows.find(x=>x.sku==='N001').confirmedQty).toBe(foreign.suggestedPurchaseQty);expect(first.rows.reduce((sum,x)=>sum+x.confirmedQty,0)).toBe(r.totals.suggestedPurchaseQty);
+ });
+});

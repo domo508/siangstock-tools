@@ -12,7 +12,7 @@
   function buildIndex(analysis) {
     if (!analysis || !Array.isArray(analysis.rows)) throw new Error('這份批次未保存完整分析明細，無法判斷原因；請改用完整母批次。');
     const rows = new Map();
-    for (const row of analysis.rows) if (norm(row.sku)) rows.set(norm(row.sku), {...row, lookupKind:'analysis'});
+    for (const row of analysis.rows) if (norm(row.sku)) rows.set(norm(row.sku), {...row, calculationCheckpoint:analysis.checkpoint, lookupKind:'analysis'});
     for (const row of analysis.productExclusions || []) if (norm(row.sku) && !rows.has(norm(row.sku))) rows.set(norm(row.sku), {...row, lookupKind:'exclusion'});
     const catalog = analysis.manualAdditionCatalog?.rows || [];
     for (const row of catalog) if (norm(row.sku) && !rows.has(norm(row.sku))) rows.set(norm(row.sku), {...row, lookupKind:'catalog'});
@@ -25,8 +25,11 @@
     if (row.lookupKind === 'exclusion') { status='review'; reason=[row.type,row.action].filter(Boolean).join('：') || '此品項被列為排除；原批次未保存詳細原因。'; }
     else if (row.lookupKind === 'catalog') { status='review'; reason='原批次商品目錄有此品號，但未保存其分析結果，無法認定為不需採購。'; }
     else if (row.externalPurchaseBlocked) { status='review'; reason=row.automaticExclusionReason || (row.discontinued ? '商品主檔標示停售／下架，停止一般自動採購。' : row.sellThroughStop ? '售完停採品項，停止一般自動採購。' : '本批次停止此商品的一般自動採購；詳細限制未保存，請核對主檔與供應商設定。'); }
+    else if (row.manualSupplierReview) { status='review'; reason='供應商資料需人工確認，本批次未自動產生採購量；不代表沒有補貨需求。'; }
     else if (qty === null) { status='review'; reason='原批次未保存建議量，無法判斷是否需要採購。'; }
+    else if (qty > 0 && row.releaseProtection?.applied) { status='positive'; reason=`補貨缺口${display(raw)}件；原月初低銷釋放${display(Number(row.releaseProtection.originalRate)*100)}%，因預估${row.releaseProtection.firstShortageDate}缺貨、早於${row.releaseProtection.arrivalDate}到貨，已套用國外供應空窗保護，改為${display(Number(row.releaseProtection.effectiveRate)*100)}%，建議採購${display(qty)}件。到貨前流失需求不追加，仍須另行協調供貨。`; }
     else if (qty > 0) { status='positive'; reason=`本批次建議採購${display(qty)}件，來源：${row.recommendationSource || '原批次未保存'}。已依本批次採購單位與進位規則處理。`; }
+    else if (raw !== null && raw > 0 && number(row.releaseRate)===0 && number(row.releasedPurchaseQty)===0) { status='zero'; reason=`有補貨缺口約${display(raw)}件；${row.calculationCheckpoint==='month-start'?'依月初採購規則，':''}本品項${row.tier?'屬'+row.tier+'商品，':''}本批次釋放比例為0%，因此建議0件。此結果不代表沒有補貨需求。`; }
     else if (raw !== null && raw > 0) { status='zero'; reason='原始需求大於0，但經本批次釋出、進位或採購單位處理後，建議量為0；請核對下方原始缺口與採購倍數。'; }
     else if (raw === 0) { status='zero'; reason='依本批次需求、庫存及有效未交抵扣後，淨採購缺口為0，因此未產生建議量。'; }
     else { status='zero'; reason='本批次建議量為0；舊資料未保存完整缺口依據，無法進一步確認原因。'; }
@@ -73,9 +76,10 @@
       for(const row of matches.slice(shown,shown+30)) {
         const e=explain(row),card=text('article','', 'decision-item');
         card.append(text('h3',`${row.sku}｜${row.name||'品名未保存'}`),text('p',`主檔供應商：${row.supplier||'未保存'}；${e.status==='positive'?'有建議採購':e.status==='zero'?'無建議採購':'資料／限制待確認'}`),text('p',e.reason,'decision-reason'));
+        const appliedRate=number(row.rawPurchaseQty)>0 && number(row.releasedPurchaseQty)!==null ? Number(row.releasedPurchaseQty)/Number(row.rawPurchaseQty) : number(row.effectiveReleaseRate??row.releaseRate);
         const dl=doc.createElement('dl'),stores=row.storeInventoryByCode?Object.values(row.storeInventoryByCode):[];
         const storeTotal=stores.length&&stores.every(v=>number(v)!==null)?stores.reduce((s,v)=>s+Number(v),0):null;
-        for(const [label,value] of [['總倉可用庫存',display(row.inventoryQty)],['計算範圍門市庫存',display(storeTotal)],['採購未交總量',display(row.pendingQty)],['本次可抵扣未交',display(row.effectivePendingQty)],['建議採購量',display(row.suggestedPurchaseQty)],['原始淨採購缺口',display(row.rawPurchaseQty)],['總部需求',display(row.hqDemandQty)],['門市扣庫存後需求',display(row.storeDemandQty)],['交期／檢視期',`${display(row.supplierLeadDays)}／${display(row.reviewDays)}天`],['實際保障天數',display(row.targetCoverageDays)],['採購倍數',display(row.packSize)],['預估到貨日',row.supplyWindow?.arrival||row.expectedArrivalDate||'未保存']]){const box=doc.createElement('div');box.append(text('dt',label),text('dd',value));dl.append(box);}
+        for(const [label,value] of [['總倉可用庫存',display(row.inventoryQty)],['計算範圍門市庫存',display(storeTotal)],['採購未交總量',display(row.pendingQty)],['本次可抵扣未交',display(row.effectivePendingQty)],['建議採購量',display(row.suggestedPurchaseQty)],['原始淨採購缺口',display(row.rawPurchaseQty)],['商品分級',row.tier||'未保存'],['原分批釋放比例',number(row.releaseRate)===null?'未保存':display(Number(row.releaseRate)*100)+'%'],['實際釋放比例',appliedRate===null?'未保存':display(appliedRate*100)+'%'],['釋放後需求',display(row.releasedPurchaseQty)],['總部需求',display(row.hqDemandQty)],['門市扣庫存後需求',display(row.storeDemandQty)],['交期／檢視期',`${display(row.supplierLeadDays)}／${display(row.reviewDays)}天`],['實際保障天數',display(row.targetCoverageDays)],['採購倍數',display(row.packSize)],['預估到貨日',row.supplyWindow?.arrival||row.expectedArrivalDate||'未保存']]){const box=doc.createElement('div');box.append(text('dt',label),text('dd',value));dl.append(box);}
         card.append(dl);
         const details=doc.createElement('details');details.append(text('summary','查看銷售、規則與提醒'),text('p',`近6週銷售：${display(row.recent6Qty)}；近12週：${display(row.recent12Qty)}；預估日需求：${display(row.forecastDailyQty)}；供應交期類型：${row.supplyProfileLabel||'未保存'}。總部／門市需求與缺口為原計算值；海外到貨窗口、活動、保護及進位可能另有處理，不在此重新計算。`));
         for(const note of e.notices)details.append(text('p',note));card.append(details);fragment.append(card);

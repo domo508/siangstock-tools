@@ -17,3 +17,9 @@ it('實際SQLite：新月份與PLAN建立時間優先，重存舊母單與子單
  const put=overrides=>{const r={id:'PLAN-20261130024359-new',stage:'analysis',work_unit_label:'',work_unit_ids:'[]',created_at:'2026-11-30T02:51:00Z',...overrides};db.prepare('INSERT INTO procurement_collaboration_drafts VALUES ('+columns.map(()=>'?').join(',')+')').run(...columns.map(x=>r[x]??null));};
  put({});put({id:'PLAN-20261127012809-old',created_at:'2026-12-10T00:00:00Z',updated_at:'2026-12-10T00:00:00Z'});put({id:'PLAN-20261201000000-child',work_unit_ids:'["supplier"]'});put({id:'PLAN-20261202000000-removed',removed_at:'now'});put({id:'PLAN-20261203000000-erp',stage:'erp_created'});expect(db.prepare(sql).get().id).toBe('PLAN-20261130024359-new');put({id:'PLAN-20261201000000-december',created_at:'2026-12-01T00:02:00Z'});expect(db.prepare(sql).get().id).toBe('PLAN-20261201000000-december');db.close();
 });
+
+it('0%釋放原因精確、未知與停採優先、原快照不改',()=>{
+ const a={checkpoint:'month-start',rows:[{...row,tier:'低銷',rawPurchaseQty:11.36,releaseRate:0,releasedPurchaseQty:0}]},before=JSON.stringify(a),r=q.buildIndex(a)[0];
+ expect(q.explain(r).reason).toContain('月初');expect(q.explain(r).reason).toContain('0%');expect(q.explain(r).reason).toContain('不代表沒有補貨需求');expect(q.explain({...r,externalPurchaseBlocked:true,automaticExclusionReason:'停採'}).reason).toBe('停採');expect(q.explain({...r,releaseRate:undefined}).reason).toContain('進位');expect(JSON.stringify(a)).toBe(before);
+ const protectedRow={...r,suggestedPurchaseQty:12,effectiveReleaseRate:1,releaseProtection:{applied:true,originalRate:0,effectiveRate:1,firstShortageDate:'2027-01-01',arrivalDate:'2027-05-02'}};expect(q.explain(protectedRow).reason).toContain('建議採購12件');expect(q.explain(protectedRow).reason).toContain('到貨前流失需求不追加');
+});
