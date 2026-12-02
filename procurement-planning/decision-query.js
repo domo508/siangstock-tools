@@ -1,9 +1,10 @@
-/* Read-only explanation of saved decisions. No calculation, workflow restoration or business writes. */
+/* Read-only explanation of saved decisions. Display-only arithmetic; no recommendation recalculation or business writes. */
 (function(root) {
   'use strict';
   const norm = value => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase('zh-TW');
   const number = value => value !== null && value !== '' && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
   const display = value => number(value) === null ? '未保存' : Number(value).toLocaleString('zh-TW', {maximumFractionDigits:2});
+  const dailyDisplay = value => number(value) === null ? '未保存' : Number(value)!==0&&Math.abs(Number(value))<0.0001 ? (Number(value)<0?'>-0.0001':'<0.0001') : Number(value).toLocaleString('zh-TW',{maximumFractionDigits:4});
   function parseSkus(value) {
     const items = [...new Set(norm(value).split(/[\s,，、;；]+/u).filter(Boolean))];
     if (items.length > 500) throw new Error('一次最多查詢500個完整品號，請分批查詢。');
@@ -12,11 +13,69 @@
   function buildIndex(analysis) {
     if (!analysis || !Array.isArray(analysis.rows)) throw new Error('這份批次未保存完整分析明細，無法判斷原因；請改用完整母批次。');
     const rows = new Map();
-    for (const row of analysis.rows) if (norm(row.sku)) rows.set(norm(row.sku), {...row, calculationCheckpoint:analysis.checkpoint, lookupKind:'analysis'});
+    for (const row of analysis.rows) if (norm(row.sku)) rows.set(norm(row.sku), {...row, calculationCheckpoint:analysis.checkpoint, calculationAsOfDate:analysis.asOfDate, lookupKind:'analysis'});
     for (const row of analysis.productExclusions || []) if (norm(row.sku) && !rows.has(norm(row.sku))) rows.set(norm(row.sku), {...row, lookupKind:'exclusion'});
     const catalog = analysis.manualAdditionCatalog?.rows || [];
     for (const row of catalog) if (norm(row.sku) && !rows.has(norm(row.sku))) rows.set(norm(row.sku), {...row, lookupKind:'catalog'});
     return [...rows.values()];
+  }
+  function savedDate(value) {
+    if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+    const ms=Date.parse(value+'T00:00:00Z');
+    return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value?value:null;
+  }
+  function shiftDate(value,days){const date=savedDate(value);if(!date||!Number.isFinite(days))return null;const ms=Date.parse(date+'T00:00:00Z')+Math.floor(days)*86400000;return Number.isFinite(ms)&&Math.abs(ms)<=8640000000000000?new Date(ms).toISOString().slice(0,10):null;}
+  function supplyContext(row) {
+    const unknown='原批次資料不足，無法確認可供應至何時；不以今天日期或最新庫存補算。';
+    const w=row.supplyWindow,qty=number(row.suggestedPurchaseQty),daily=number(row.forecastDailyQty),asOf=savedDate(row.calculationAsOfDate);
+    if(w){
+      if([w.firstShortageDate,w.firstAfterArrivalShortageDate,w.endDate,w.protectionEnd].some(v=>v&&!savedDate(v)))return {current:unknown,suggested:unknown,method:'原批次日期資料無法核對'};
+      const gaps=[savedDate(w.firstShortageDate),savedDate(w.firstAfterArrivalShortageDate)].filter(Boolean).sort();
+      const end=savedDate(w.endDate||w.protectionEnd);
+      const current=gaps.length?`不新增本批採購時，原逐日試算預估${gaps[0]}開始出現缺口，前一日為${shiftDate(gaps[0],-1)}；這已按原試算的庫存與到貨時點判斷。`:end?`不新增本批採購時，原逐日試算截至${end}未見銷售供應缺口；不代表之後永久不缺貨，也不代表已滿足安全庫存。`:unknown;
+      const projected=typeof w.projectedAvailableUntil==='string'?w.projectedAvailableUntil:'';
+      const match=projected.match(/^(至少)?(\d{4}-\d{2}-\d{2})$/),arrival=savedDate(w.arrival||w.arrivalDate);
+      const until=match&&savedDate(match[2]);
+      let suggested=qty===0?'本批建議0件，沒有新增採購；請依上方未新增採購的供應狀況處理。':unknown;
+      if(qty>0&&number(w.finalSuggestedQty)===qty&&arrival&&until&&until>=arrival){
+        suggested=`若原建議${display(qty)}件於${arrival}到貨，到貨後預估可供應至${match[1]?'至少':''}${until}。`;
+        if(savedDate(w.firstShortageDate))suggested+=`到貨前仍預估自${w.firstShortageDate}缺貨，不能把到貨後可供應日期當成全程不中斷；流失需求不追加採購。`;
+      }else if(qty>0&&number(w.finalSuggestedQty)!==qty)suggested='目前建議量與原逐日試算量不一致，不能沿用原到貨後可售日期；此查詢不重新計算。';
+      return {current,suggested,method:'原批次逐日供應試算'};
+    }
+    const hq=number(row.inventoryQty),stores=row.storeInventoryByCode,values=stores&&typeof stores==='object'&&!Array.isArray(stores)?Object.values(stores):null;
+    if(daily===0)return {current:'原批次預估日需求為0，無法換算可售截止日；不代表永久不會缺貨。',suggested:'日需求為0，無法用日均需求換算採購後可供應日期。',method:'原報表日均需求換算'};
+    if(!asOf||daily===null||daily<0||hq===null||!values||values.some(v=>number(v)===null))return {current:unknown,suggested:unknown,method:'資料不足'};
+    const store=values.reduce((s,v)=>s+Math.max(0,Number(v)),0),currentDays=(Math.max(0,hq)+store)/daily,currentUntil=shiftDate(asOf,currentDays);
+    const current=currentUntil?`以原資料截止${asOf}及原預估每日約${dailyDisplay(daily)}件換算，總倉與門市現貨合計可支應約${display(currentDays)}天，約至${currentUntil}（不含未交及本批建議採購）。` :unknown;
+    const pending=number(row.effectivePendingQty),total=hq+store+pending+qty;
+    const until=pending!==null&&pending>=0&&qty!==null&&qty>=0&&total>=0?shiftDate(asOf,total/daily):null;
+    const suggested=until?`加計原批次可抵扣未交${display(pending)}件${qty>0?`及本批建議${display(qty)}件`:'，本批建議0件'}後，依原報表口徑換算約至${until}。這是總量換算，未逐日驗證到貨與調撥時點，不能據此保證途中不缺貨。`:unknown;
+    return {current,suggested,method:'原報表日均需求換算，非逐日供應保證'};
+  }
+  function describe(row) {
+    if(row.lookupKind&&row.lookupKind!=='analysis')return {sections:[['判斷依據','此品號沒有完整分析明細，僅能說明原排除或未分析原因，無法推估可供應日期。']],supply:{current:'未保存完整分析',suggested:'未保存完整分析',method:'資料不足'}};
+    const daily=number(row.forecastDailyQty),raw=number(row.rawPurchaseQty),released=number(row.releasedPurchaseQty),qty=number(row.suggestedPurchaseQty);
+    const sales=[];
+    if(number(row.recent6Qty)!==null)sales.push(`近6週淨銷售需求${display(row.recent6Qty)}件，42天日均約${dailyDisplay(Number(row.recent6Qty)/42)}件`);
+    if(number(row.recent12Qty)!==null)sales.push(`近12週${display(row.recent12Qty)}件，84天日均約${dailyDisplay(Number(row.recent12Qty)/84)}件`);
+    sales.push(daily===null?'原批次未保存最終預估日需求，不能只用近6週平均代替':`原批次最終採用每日約${dailyDisplay(daily)}件${row.seasonalDemandBasis?`，需求基準為「${row.seasonalDemandBasis}」`:''}；此處只解釋原值，不重新套用最新模型`);
+    if(row.activityDemandApplied)sales.push(`原批次另有活動「${row.activityDemandName||'名稱未保存'}」調整，不能只以近期日均代表完整需求`);
+    const needs=[`供應商交期${display(row.supplierLeadDays)}天、檢視期${display(row.reviewDays)}天，原保障天數${display(row.targetCoverageDays)}天；判斷不限於未來一個月`];
+    if(number(row.hqDemandQty)!==null&&number(row.storeDemandQty)!==null)needs.push(`原總部需求${display(row.hqDemandQty)}件，逐店扣庫存後需求${display(row.storeDemandQty)}件`);
+    needs.push(`總倉可用庫存${display(row.inventoryQty)}件；ERP採購未交總量${display(row.pendingQty)}件，其中原批次可抵扣${display(row.effectivePendingQty)}件（未保存的量不當作0）`);
+    if(number(row.safetyStockQty)!==null)needs.push(`原安全庫存需求${display(row.safetyStockQty)}件，屬原需求保護，不另重複加購`);
+    if(row.supplyWindow)needs.push(`國外商品原缺口按逐日供應、原到貨日及安全需求試算，原淨缺口${display(raw)}件；不直接將上列彙總數相減取代逐日結果`);
+    else needs.push(`沿原批次需求、安全庫存及有效未交抵扣後，原淨缺口為${display(raw)}件`);
+    const stages=[];
+    if(raw===0)stages.push('原淨缺口為0，因此本次不因一般淨需求新增採購；如另有保護或特殊建議，以原建議量與來源為準');
+    if(released!==null&&raw>0)stages.push(`原淨缺口${display(raw)}件，原分批比例${number(row.releaseRate)===null?'未保存':display(Number(row.releaseRate)*100)+'%'}，實際釋放後需求${display(released)}件`);
+    if(number(row.baseSuggestedPurchaseQty)!==null)stages.push(`依原分級進位後${display(row.baseSuggestedPurchaseQty)}件`);
+    if(number(row.packSize)!==null)stages.push(`採購倍數為${display(row.packSize)}件${number(row.packDownQty)!==null?`，向下倍數候選${display(row.packDownQty)}件`:''}${number(row.packUpQty)!==null?`，向上倍數候選${display(row.packUpQty)}件`:''}${row.packDirection?`，原採用「${row.packDirection}」處理`:''}（候選量不是增加或減少件數）`);
+    stages.push(qty===null?'原批次未保存最終建議量，無法確認應補幾件':`最終沿用本批建議${display(qty)}件${row.recommendationSource?`；來源：${row.recommendationSource}`:''}`);
+    if(row.externalPurchaseBlocked||row.manualSupplierReview)stages.push('停止或人工確認限制優先；不能把需求量視為可直接下單的數量');
+    const supply=supplyContext(row);
+    return {sections:[['需求怎麼估',sales.join('；')+'。'],['庫存與未交如何抵扣',needs.join('；')+'。'],['建議件數怎麼形成',stages.join('；')+'。'],['預估可以供應到何時',supply.current+' '+supply.suggested]],supply};
   }
   function explain(row) {
     const qty = number(row.suggestedPurchaseQty), raw = number(row.rawPurchaseQty);
@@ -74,8 +133,11 @@
     function renderMore(){
       const fragment=doc.createDocumentFragment();
       for(const row of matches.slice(shown,shown+30)) {
-        const e=explain(row),card=text('article','', 'decision-item');
+        const e=explain(row),context=describe(row),card=text('article','', 'decision-item');
         card.append(text('h3',`${row.sku}｜${row.name||'品名未保存'}`),text('p',`主檔供應商：${row.supplier||'未保存'}；${e.status==='positive'?'有建議採購':e.status==='zero'?'無建議採購':'資料／限制待確認'}`),text('p',e.reason,'decision-reason'));
+        const supply=text('section','','decision-supply');supply.append(text('h4','預估可以供應到何時'),text('p',context.supply.current),text('p',context.supply.suggested));card.append(supply);
+        const narrative=doc.createElement('details');narrative.className='decision-narrative';narrative.append(text('summary','查看完整白話判斷脈絡（需求、抵扣與件數）'));
+        for(const [heading,body] of context.sections.filter(([heading])=>heading!=='預估可以供應到何時'))narrative.append(text('h4',heading),text('p',body));card.append(narrative);
         const appliedRate=number(row.rawPurchaseQty)>0 && number(row.releasedPurchaseQty)!==null ? Number(row.releasedPurchaseQty)/Number(row.rawPurchaseQty) : number(row.effectiveReleaseRate??row.releaseRate);
         const dl=doc.createElement('dl'),stores=row.storeInventoryByCode?Object.values(row.storeInventoryByCode):[];
         const storeTotal=stores.length&&stores.every(v=>number(v)!==null)?stores.reduce((s,v)=>s+Number(v),0):null;
@@ -120,5 +182,5 @@
     get('clear').addEventListener('click',()=>{for(const id of ['keyword','skus','supplier','filter'])get(id).value='';get('results').replaceChildren();get('more').hidden=true;say('已清除條件；來源保留，請重新查詢。');});
     return Object.freeze({load});
   }
-  root.ProcurementDecisionQuery=Object.freeze({parseSkus,buildIndex,explain,search,validateSnapshot,createController});
+  root.ProcurementDecisionQuery=Object.freeze({parseSkus,buildIndex,explain,describe,supplyContext,search,validateSnapshot,createController});
 })(globalThis);
