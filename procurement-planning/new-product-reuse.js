@@ -46,8 +46,44 @@
         }
         return { ready: !issues.length, issues: [...new Set(issues)], dates: Object.fromEntries(fields.map(([key, label]) => [label, dates[key] || '未記錄'])), maxAgeDays };
     }
-    function inputs(d, requested, master) {
+    function missing(d, requested) {
+        const known = new Set((d?.analysis?.manualAdditionCatalog?.rows || []).map(r => r.sku));
+        return requested.filter(r => !known.has(r.sku));
+    }
+    function supplement(d, requested, master, data, today, account) {
+        const needed = missing(d, requested), now = day(today);
+        if (!needed.length) return [];
+        if (!master?.bySku) throw new Error('請先讀取最新商品主檔，核對母批次尚無的新品。');
+        if (data?.confirmed !== true || !String(data.source || '').trim() || String(data.source).length > 200)
+            throw new Error('請補填ERP核對來源，並勾選已核對庫存與全部已下單未交量；未填不能當0。');
+        for (const [key, parentKey, label] of [['inventoryDate','inventoryDate','庫存'],['pendingDate','pendingDate','採購未交']]) {
+            const value = day(data[key]);
+            if (!Number.isFinite(value) || !Number.isFinite(now) || value > now || now-value > maxAgeDays*86400000 || value < day(d.controls[parentKey]))
+                throw new Error(`${label}補充截止日需不早於母批次、在最近${maxAgeDays}天內且不晚於今天。`);
+        }
+        if (!Array.isArray(data.rows) || data.rows.length !== needed.length || new Set(data.rows.map(r=>r.sku)).size !== needed.length || data.rows.some(r=>!needed.some(n=>n.sku===r.sku)))
+            throw new Error('新品補充品號與名單不符；請重新核對，不能覆蓋母批次既有品項。');
+        return needed.map(item => {
+            const record = master.bySku.get(item.sku), row = data.rows.find(r=>r.sku===item.sku);
+            if (!record) throw new Error(`${item.sku}不在最新商品主檔，請先更新商品主檔。`);
+            if (record.discontinued || record.sellThroughStop || record.externalPurchaseBlocked) throw new Error(`${item.sku}的最新主檔已停止新增採購。`);
+            const quantities = {};
+            for (const [key,label] of [['inventoryQty','可用公司庫存'],['pendingQty','ERP已下單未交量']]) {
+                const value = row[key];
+                if (!['string','number'].includes(typeof value) || !/^\d+(?:\.\d+)?$/.test(String(value).trim()) || !Number.isFinite(Number(value)) || Number(value)<0 || Number(value)>1e9)
+                    throw new Error(`${item.sku}的${label}需明確填寫非負數；沒有請填0，缺值不能當0。`);
+                quantities[key] = Number(value);
+            }
+            return {...structuredClone(record),...quantities,forecastDailyQty:0,recent12Qty:0,storeDailyByCode:{},newProductSupplement:{inventoryDate:data.inventoryDate,pendingDate:data.pendingDate,source:String(data.source).trim(),confirmedBy:account,confirmedAt:new Date().toISOString()}};
+        });
+    }
+    function inputs(d, requested, master, supplemental = []) {
         const base = d.analysis, cat = base.manualAdditionCatalog.rows, bySku = new Map(cat.map(r => [r.sku, r]));
+        for (const row of supplemental) {
+            if (bySku.has(row.sku) || !requested.some(r=>r.sku===row.sku)) throw new Error('新品補充資料不得覆蓋母批次既有品項。');
+            bySku.set(row.sku,row);
+        }
+        for (const row of requested) if (!bySku.has(row.sku)) throw new Error(`${row.sku}缺少庫存及未交資料，未使用0代替。`);
         const baseCopy = structuredClone(base), seen = new Set(baseCopy.rows.map(r => r.sku));
         for (const source of requested)
             if (!seen.has(source.sku)) {
@@ -58,5 +94,11 @@
         return { baseAnalysis: baseCopy, master: master || { records, bySku: new Map(records.map(r => [r.sku, r])) }, inventory: { bySku: new Map(requested.map(r => [r.sku, { availableQuantity: bySku.get(r.sku).inventoryQty, quantity: bySku.get(r.sku).inventoryQty }])) }, pendingReports: [] };
     }
     function conflicts(batches, requested, cutoff, parentId) { const skus = new Set(requested.map(r => r.sku)); return batches.filter(b => b.status !== 'revoked').flatMap(b => (b.processed_items || []).filter(r => skus.has(r.sku) && Number(r.approved_quantity) > 0 && (b.parent_batch_id === parentId || b.workflow_type === 'new_product' || String(b.created_at || '').slice(0, 10) >= cutoff)).map(r => ({ sku: r.sku, batchId: b.id }))); }
-    root.NewProductReuse = Object.freeze({ maxAgeDays, parent, newest, assess, inputs, conflicts });
+    function appendEvidence(workbook,XLSX,origin) {
+        if (!origin?.supplements?.length) return;
+        const rows=[['新品補充依據（僅供核對，不是採購數量回匯欄）'],['原母批次',origin.id],['同類需求沿用原母批次；以下新增品號使用人工核對的庫存及ERP已下單未交量，並非即時ERP同步。'],['品號','可用公司庫存','庫存截止日','ERP已下單未交量','未交截止日','核對來源','核對帳號','核對時間（UTC）'],...origin.supplements.map(r=>[r.sku,r.inventoryQty,r.inventoryDate,r.pendingQty,r.pendingDate,r.source,r.confirmedBy,r.confirmedAt])];
+        const sheet=XLSX.utils.aoa_to_sheet(rows);sheet['!cols']=[{wch:20},{wch:18},{wch:16},{wch:22},{wch:16},{wch:42},{wch:40},{wch:28}];
+        XLSX.utils.book_append_sheet(workbook,sheet,'04_新品補充依據');
+    }
+    root.NewProductReuse = Object.freeze({ maxAgeDays, parent, newest, assess, missing, supplement, inputs, conflicts, appendEvidence });
 })(globalThis);

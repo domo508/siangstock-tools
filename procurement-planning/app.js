@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261204-procurement-new-product-reuse-r1";
+  const APP_VERSION = "20261204-procurement-new-product-supplement-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-new-product-reuse-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-new-product-supplement-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -1166,7 +1166,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-new-product-reuse-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-new-product-supplement-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -2991,7 +2991,7 @@
     };
   }
   function renderWorkUnitDashboard() {
-    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){const origin=state.analysis.meta.newProductOrigin;const note=document.createElement('p');note.textContent=`獨立新品子批次 ${state.draftId}；原母批次 ${origin.id}，庫存截至${origin.sourceDates['庫存']}。僅本次新品進行回匯與核准；原母批次不改。`;elements.workUnitList.replaceChildren(note);elements.workUnitTotal.textContent=`新品 ${state.activeWorkUnit.skuCount}個SKU・${formatCurrency(state.activeWorkUnit.amount)}`;elements.workUnitSelectionStatus.textContent=state.activeWorkUnit.label;elements.download.textContent='下載新品子批次審核表';elements.download.disabled=!!state.returnScope;return;}
+    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){const origin=state.analysis.meta.newProductOrigin;const note=document.createElement('p');note.textContent=`獨立新品子批次 ${state.draftId}；原母批次 ${origin.id}，庫存截至${origin.sourceDates['庫存']}。僅本次新品進行回匯與核准；原母批次不改。`;elements.workUnitList.replaceChildren(note);for(const r of origin.supplements||[]){const p=document.createElement('p');p.textContent=`${r.sku}補充依據：可用庫存${r.inventoryQty}件（${r.inventoryDate}）、ERP已下單未交${r.pendingQty}件（${r.pendingDate}）；來源${r.source}，由${r.confirmedBy}於${forecastTime(r.confirmedAt)}核對。`;elements.workUnitList.append(p);}elements.workUnitTotal.textContent=`新品 ${state.activeWorkUnit.skuCount}個SKU・${formatCurrency(state.activeWorkUnit.amount)}`;elements.workUnitSelectionStatus.textContent=state.activeWorkUnit.label;elements.download.textContent='下載新品子批次審核表';elements.download.disabled=!!state.returnScope;return;}
     if (!elements.workUnitList || !elements.workUnitTotal) return;
     const units = state.analysis ? planningWorkUnits() : [];
     const total = units.reduce((sum, unit) => sum + Number(unit.amount || 0), 0);
@@ -3569,15 +3569,37 @@
       newProductStatus(`${source.kind}母批次 ${source.snapshot.id}；${Object.entries(check.dates).map(([k,v])=>`${k}截至${v}`).join('、')}。${check.ready?'可沿用；建立時再核對商品主檔與新品清單。':check.issues.join('；')}`,!check.ready);
     }catch(error){newProductStatus(error.message,true);}finally{state.newProductBusy=false;updateSpecialWorkflowReady();}
   }
-  async function reusedNewProductMaster(source){
+  function newProductSupplementData(){
+    return {inventoryDate:get('#new-product-stock-date').value,pendingDate:get('#new-product-pending-date').value,source:get('#new-product-supplement-source').value,confirmed:get('#new-product-supplement-confirm').checked,rows:[...get('#new-product-supplement-rows').children].map(row=>({sku:row.dataset.sku,inventoryQty:row.querySelector('[data-quantity="inventoryQty"]').value,pendingQty:row.querySelector('[data-quantity="pendingQty"]').value}))};
+  }
+  function prepareNewProductSupplement(source,master,requested,file){
+    const needed=globalThis.NewProductReuse.missing(source.snapshot,requested),section=get('#new-product-supplement');
+    if(!needed.length){section.hidden=true;state.newProductSupplementContext=null;return [];}
+    for(const item of needed)if(!master.master?.bySku.has(item.sku))throw new Error(`${item.sku}不在最新商品主檔；請先更新主檔，不會猜測新品資料。`);
+    const key=source.fingerprint+'|'+master.proof.sha256+'|'+JSON.stringify(requested),previous=state.newProductSupplementContext;
+    if(!previous||previous.key!==key||previous.file!==file){
+      const old=newProductSupplementData(),values=new Map(old.rows.map(r=>[r.sku,r]));
+      const fragment=document.createDocumentFragment();
+      for(const item of needed){const row=document.createElement('div');row.className='new-product-supplement-row';row.dataset.sku=item.sku;const name=document.createElement('strong');name.textContent=`${item.sku}・${master.master.bySku.get(item.sku).name}`;row.append(name);
+        for(const [field,label] of [['inventoryQty','可用公司庫存'],['pendingQty','ERP已下單未交量']]){const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type='text';input.inputMode='decimal';input.dataset.quantity=field;input.setAttribute('aria-label',`${item.sku} ${label}`);input.placeholder='必填；沒有請填0';input.value=values.get(item.sku)?.[field]??'';wrap.append(input);row.append(wrap);}fragment.append(row);}
+      get('#new-product-supplement-rows').replaceChildren(fragment);get('#new-product-supplement-confirm').checked=false;
+      for(const id of ['#new-product-stock-date','#new-product-pending-date']){get(id).min=source.snapshot.controls[id.includes('stock')?'inventoryDate':'pendingDate'];get(id).max=today();}
+      state.newProductSupplementContext={key,file};section.hidden=false;
+      throw new Error(`已從最新主檔找到${needed.length}個母批次尚無的新品。請在本卡片補齊庫存、ERP已下單未交量及截止日，核對後再按建立；不需重跑整批。`);
+    }
+    section.hidden=false;
+    return globalThis.NewProductReuse.supplement(source.snapshot,requested,master.master,newProductSupplementData(),today(),state.config.email);
+  }
+  async function reusedNewProductMaster(source,forceRead=false){
     const original=source.snapshot.analysis.meta.masterSource,latest=await latestPlanningMaster();
-    try{masterGuard.assertUnchanged(original,latest,true);return {master:null,proof:{...structuredClone(original),checkedAt:new Date().toISOString()},updated:false};}catch{}
-    newProductStatus('母批次的商品主檔已有更新，正在補讀最新主檔；庫存及銷售仍保留原快照…');
+    let unchanged=false;try{masterGuard.assertUnchanged(original,latest,true);unchanged=true;}catch{}
+    if(unchanged&&!forceRead)return {master:null,proof:{...structuredClone(original),checkedAt:new Date().toISOString()},updated:false};
+    newProductStatus('正在讀取最新商品主檔，核對新品品號；庫存及銷售仍保留原快照…');
     const loaded=await googleSources.loadLatestMaster(state.config?.fixedSources?.productMasterFolderId);
     const parsed=validateAutoMaster(await readWorkbook(loaded.file)).parsed;
     const proof=await masterGuard.verify({file:loaded.file,metadata:loaded.metadata,latest:await latestPlanningMaster(),download:meta=>googleSources.downloadDriveFile(meta.id,meta.name,{cache:'no-store'})});
     masterGuard.assertUnchanged(proof,await latestPlanningMaster(),true);
-    return {master:parsed,proof,updated:true};
+    return {master:parsed,proof,updated:!unchanged};
   }
   async function assertNewProductNotCommitted(source,records){
     const sourceMonth=source.snapshot?.controls?.month||source.analysisMonth,cutoff=source.snapshot?.controls?.pendingDate||source.pendingDate,parentId=source.snapshot?.id||source.id;
@@ -3596,29 +3618,31 @@
       if(month<today().slice(0,7)||checkpoint==='month-end')throw new Error('建立新品子批次請選目前可操作月份；原歷史批次仍可接續回匯。');
       const parsed=core.parseNewProductWorkbook(await readNewProductWorkbook(file),XLSX,{fileName:file.name});
       if(parsed.errors.length)throw new Error(parsed.errors.slice(0,8).map(r=>`第${r.sourceRow}列${r.sku||''}：${r.message}`).join('；'));
-      const source=await recentNewProductParent(),snapshot=source.snapshot,check=globalThis.NewProductReuse.assess(snapshot,today(),parsed.records);
+      const source=await recentNewProductParent(),snapshot=source.snapshot,missing=globalThis.NewProductReuse.missing(snapshot,parsed.records),existing=parsed.records.filter(r=>!missing.some(n=>n.sku===r.sku)),check=globalThis.NewProductReuse.assess(snapshot,today(),existing);
       state.newProductSource=source;
       const childId=`NP-${month.replace('-','')}-${(await sha256(snapshot.id+'|'+parsed.records.map(r=>r.sku).sort().join('|'))).slice(0,24)}`;
       const local=(await readWorkflowDrafts()).find(d=>d.id===childId);
       let shared=null;try{shared=await fetchSharedWorkflowDraft(childId);}catch(error){if(error.status!==404&&!/找不到這筆/.test(error.message))throw error;}
-      if(local||shared){const prior=shared?await decodeSharedSnapshot(shared):local;if(prior.id!==childId||prior.parentBatchId!==snapshot.id||prior.workflowType!=='new_product')throw new Error('既有新品子批次身分不符，未採用或改寫。');restoreWorkflowDraft(prior);await Promise.all([loadLedger(),loadMonthPlan()]);await verifyCrossMonthContinuation();newProductStatus(`此新品清單已有獨立子批次 ${childId}，已開啟原批次，未重複建立或改寫原數量。`);return;}
+      if(local||shared){const prior=shared?await decodeSharedSnapshot(shared):local;if(prior.id!==childId||prior.parentBatchId!==snapshot.id||prior.workflowType!=='new_product')throw new Error('既有新品子批次身分不符，未採用或改寫。');restoreWorkflowDraft(prior);get('#new-product-supplement').hidden=true;await Promise.all([loadLedger(),loadMonthPlan()]);await verifyCrossMonthContinuation();newProductStatus(`此新品清單已有獨立子批次 ${childId}，已開啟原批次，未重複建立或改寫原數量。`);return;}
       if(!check.ready)throw new Error(check.issues.join('；'));
       await assertNewProductNotCommitted(source,parsed.records);
-      const masterSource=await reusedNewProductMaster(source),inputs=globalThis.NewProductReuse.inputs(snapshot,parsed.records,masterSource.master);
+      const masterSource=await reusedNewProductMaster(source,missing.length>0),supplemental=prepareNewProductSupplement(source,masterSource,parsed.records,file),supplementVersion=JSON.stringify(newProductSupplementData()),inputs=globalThis.NewProductReuse.inputs(snapshot,parsed.records,masterSource.master,supplemental);
       for(const item of parsed.records){const r=inputs.master.bySku.get(item.sku);if(!r)throw new Error(`${item.sku}不在最新主檔，請更新商品主檔。`);if(r.discontinued||r.sellThroughStop||r.externalPurchaseBlocked)throw new Error(`${item.sku}的最新主檔已停止新增採購，未建立新品首批。`);}
       await loadProcurementRules();
       const rulesVersion=state.procurementRulesVersion;
+      if(supplemental.length){const guarded=core.buildManualAdditionCatalog({master:{records:supplemental,bySku:new Map(supplemental.map(r=>[r.sku,r]))},analysis:{rows:supplemental},blacklist:blacklistEntries(),supplierRules:state.procurementRules.suppliers,purchaseUnitRules:state.procurementRules.purchaseUnits});const blocked=guarded.rows.find(r=>r.externalPurchaseBlocked||r.automaticExclusionReason);if(blocked)throw new Error(`${blocked.sku}受集中排除規則限制：${blocked.automaticExclusionReason||'停止新增採購'}；未建立新品子批次。`);}
       const analysis=core.buildSpecialProcurementAnalysis({...inputs,workflowType:'new_product',rows:parsed.records,fileName:file.name,supplierRules:state.procurementRules.suppliers,purchaseUnitRules:state.procurementRules.purchaseUnits});
       const setup=await fetchContinuationJson('/api/procurement/new-products/config');
       if(!setup.storeInventory||!Array.isArray(setup.displayExceptions))throw new Error('新品展示規則未取得，未建立。');
       for(const row of analysis.rows)row.newProductAllocation=globalThis.NewProductAllocation.draft(row,inputs.baseAnalysis.rows,setup.storeInventory,setup.displayExceptions);
-      const finalDates=globalThis.NewProductReuse.assess(snapshot,today(),parsed.records);if(!finalDates.ready)throw new Error(finalDates.issues.join('；'));
+      const finalDates=globalThis.NewProductReuse.assess(snapshot,today(),existing);if(!finalDates.ready)throw new Error(finalDates.issues.join('；'));if(missing.length){globalThis.NewProductReuse.supplement(snapshot,parsed.records,masterSource.master,newProductSupplementData(),today(),state.config.email);if(supplementVersion!==JSON.stringify(newProductSupplementData()))throw new Error('新品補充資料在計算期間變更，請重新核對後再建立。');}
       const newest=await recentNewProductParent();if(newest.snapshot.id!==snapshot.id||newest.fingerprint!==source.fingerprint||newest.revision!==source.revision)throw new Error('母批次已在計算期間更新，原子批次未建立；請重新讀取後再試。');
       masterGuard.assertUnchanged(masterSource.proof,await latestPlanningMaster(),true);
       await assertNewProductNotCommitted(source,parsed.records);await loadProcurementRules();
       if(month<today().slice(0,7)||rulesVersion!==state.procurementRulesVersion||file!==state.newProductFile||month!==elements.month.value||checkpoint!==elements.checkpoint.value)throw new Error('規則、名單或操作月份在計算期間變更，未採用結果，請重試。');
       if(!await checkRuntimeVersion())return;
-      const origin={id:snapshot.id,analysisMonth:snapshot.controls.month,pendingDate:snapshot.controls.pendingDate,sourceDates:check.dates,fingerprint:source.fingerprint,revision:source.revision,kind:source.kind,masterUpdated:masterSource.updated,originalMasterHash:snapshot.analysis.meta.masterSource.sha256};
+      if(missing.length){globalThis.NewProductReuse.supplement(snapshot,parsed.records,masterSource.master,newProductSupplementData(),today(),state.config.email);if(supplementVersion!==JSON.stringify(newProductSupplementData()))throw new Error('新品補充內容已變更；請重新核對後建立。');}
+      const origin={id:snapshot.id,analysisMonth:snapshot.controls.month,pendingDate:snapshot.controls.pendingDate,sourceDates:check.dates,fingerprint:source.fingerprint,revision:source.revision,kind:source.kind,masterUpdated:masterSource.updated,originalMasterHash:snapshot.analysis.meta.masterSource.sha256,supplements:supplemental.map(r=>({sku:r.sku,inventoryQty:r.inventoryQty,pendingQty:r.pendingQty,...r.newProductSupplement}))};
       analysis.meta={...analysis.meta,month,checkpoint,orderDate:elements.orderDate.value,masterSource:masterSource.proof,sourceHashes:{...analysis.meta?.sourceHashes,master:masterSource.proof.sha256},newProductOrigin:origin};analysis.appliedRules={...analysis.appliedRules,version:rulesVersion,activityDemand:{enabled:false}};analysis.productExclusions=(analysis.productExclusions||[]).filter(r=>parsed.records.some(p=>p.sku===r.sku));for(const row of analysis.rows){delete row.activityPlanning;row.activityDemandApplied=false;}
       const cat=new Map(snapshot.analysis.manualAdditionCatalog.rows.map(r=>[r.sku,r]));analysis.manualAdditionCatalog={...snapshot.analysis.manualAdditionCatalog,sourceHash:masterSource.proof.sha256,itemCount:analysis.rows.length,rows:analysis.rows.map(r=>({...structuredClone(cat.get(r.sku)),...inputs.master.bySku.get(r.sku),...r}))};
       const units=core.listProcurementWorkUnits(analysis);if(!units.length||units.length>100)throw new Error('本次新品審核單位為空或超過100個，請調整新品名單。');const unit=combinedWorkUnit(units);
@@ -3627,8 +3651,8 @@
       const controls={...snapshot.controls,month,checkpoint,orderDate:elements.orderDate.value,activityDemand:{enabled:false}};
       const child={version:WORKFLOW_CACHE.version,id:childId,parentBatchId:snapshot.id,sharedDraftId:'',sharedDraftRevision:0,stage:'analysis',updatedAt:new Date().toISOString(),workflowType:'new_product',analysis,baseAnalysis:null,activeWorkUnit:unit,selectedSuppliers:unit.suppliers,returnScope:null,batchId:'',controls};
       const savedChild=await saveIndependentNewProductChild(child,true);
-      state.workflowDrafts=savedChild.records;state.parsedSources=null;restoreWorkflowDraft(savedChild.child);await loadLedger();await verifyCrossMonthContinuation();renderResumeDrafts();
-      newProductStatus(`已建立新品子批次 ${childId}；沿用${source.kind}母批次 ${snapshot.id}，庫存截至${snapshot.controls.inventoryDate}。${masterSource.updated?'商品主檔已補讀最新版。':''}請下載新品子批次審核表，再進行人工回匯；原母批次與完成數量不變。`);
+      state.workflowDrafts=savedChild.records;state.parsedSources=null;restoreWorkflowDraft(savedChild.child);get('#new-product-supplement').hidden=true;await loadLedger();await verifyCrossMonthContinuation();renderResumeDrafts();
+      newProductStatus(`已建立新品子批次 ${childId}；沿用${source.kind}母批次 ${snapshot.id}，同類需求／原庫存基準截至${snapshot.controls.inventoryDate}。${supplemental.length?`另有${supplemental.length}個新品依補充的庫存／未交截止日計算，詳見子批次審核表「04_新品補充依據」。`:''}${masterSource.updated?'商品主檔已補讀最新版。':''}請下載新品子批次審核表，再進行人工回匯；原母批次與完成數量不變。`);
       elements.specialWorkflowStatus.textContent='新品子批次已建立，請在下方下載審核表。';
     }catch(error){newProductStatus(`新品首批停止：${error.message}`,true);}
     finally{state.newProductBusy=false;updateSpecialWorkflowReady();}
@@ -3880,6 +3904,7 @@
     const workflowLabel = state.analysis.meta?.workflowLabel || "採購建議";
     state.returnScope = new Set(selected);
     const workbook = core.buildRecommendationWorkbook(state.analysis, outputXlsx, { budget: currentBudget(), selectedSuppliers: selected, workUnit: state.activeWorkUnit });
+    globalThis.NewProductReuse.appendEvidence(workbook,outputXlsx,state.analysis.meta?.newProductOrigin);
     appendWorkflowSnapshotSheet(workbook, workflowSnapshot("downloaded"));
     await downloadWorkbookWithManualReasonValidation(workbook, `${elements.month.value}_${elements.checkpoint.value === "mid-month" ? "月中" : elements.checkpoint.value === "month-end" ? "月底" : "月初"}_${scopeLabel}_${workflowLabel}_人工審核.xlsx`);
     state.selectedWorkUnitIds = new Set();
@@ -4204,8 +4229,9 @@
     }
     catch (error) { setWorkflowStatus(error.message, "error"); }
   }
-  elements.newProductFile.addEventListener("change",()=>{state.newProductFile=elements.newProductFile.files[0]||null;get('#new-product-file-name').textContent=state.newProductFile?`已選擇：${state.newProductFile.name}`:'尚未選擇新品名單';newProductStatus(state.newProductFile?'已選好名單，可直接建立；會先核對最近母批次、日期與商品主檔。':'請選擇新品名單。');updateSpecialWorkflowReady();});
+  elements.newProductFile.addEventListener("change",()=>{state.newProductFile=elements.newProductFile.files[0]||null;get('#new-product-supplement').hidden=true;get('#new-product-file-name').textContent=state.newProductFile?`已選擇：${state.newProductFile.name}`:'尚未選擇新品名單';newProductStatus(state.newProductFile?'已選好名單，可直接建立；會先核對最近母批次、日期與商品主檔。':'請選擇新品名單。');updateSpecialWorkflowReady();});
   get('#new-product-load-parent').addEventListener('click',loadNewProductParent);
+  get('#new-product-supplement').addEventListener('input',event=>{if(event.target.id!=='new-product-supplement-confirm')get('#new-product-supplement-confirm').checked=false;});
   elements.manualDraftFiles.addEventListener("change", () => { state.manualDraftFiles = [...elements.manualDraftFiles.files]; updateSpecialWorkflowReady(); });
   elements.postedOrderFiles.addEventListener("change", () => {
     state.postedOrderFiles = [...elements.postedOrderFiles.files];
@@ -4427,7 +4453,7 @@
     let activityValid=false;try{globalThis.ProcurementActivityPlanning.normalize(activitySettings(),elements.salesDate.value || today());activityValid=true;}catch{}
     const forecastKeys=state.revenueChannels.map(row=>`${row.company}::${String(row.channel||'').trim().toLocaleLowerCase('zh-TW')}`);
     const forecastComplete=state.revenueChannels.length>0 && state.revenueChannels.every(row=>['寬承','寬沐'].includes(row.company)&&String(row.channel||'').trim()&&row.amount!=null&&row.amount!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0) && new Set(forecastKeys).size===forecastKeys.length;
-    return {newProductBusy:!!state.newProductBusy,newProductFile:!!state.newProductFile,newProductParent:!!state.newProductSource,newProductChild:!!state.analysis?.meta?.newProductOrigin,monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value && globalThis.ProcurementForecastPolicy.completeChannels(state.monthPlan.revenueChannels),forecastError:!!state.newPlanForecastError,forecastDirty:!!state.budgetDirty||!!state.newPlanForecastError,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,workflowLoading:!!state.workflowLoading,crossMonthVerified:!!state.crossMonthVerified,restoredWorkflow:!!state.restoredWorkflow,context:guidanceContext,closing:closingController.guidance(),loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
+    return {newProductSupplement:!get('#new-product-supplement').hidden,newProductBusy:!!state.newProductBusy,newProductFile:!!state.newProductFile,newProductParent:!!state.newProductSource,newProductChild:!!state.analysis?.meta?.newProductOrigin,monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value && globalThis.ProcurementForecastPolicy.completeChannels(state.monthPlan.revenueChannels),forecastError:!!state.newPlanForecastError,forecastDirty:!!state.budgetDirty||!!state.newPlanForecastError,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,workflowLoading:!!state.workflowLoading,crossMonthVerified:!!state.crossMonthVerified,restoredWorkflow:!!state.restoredWorkflow,context:guidanceContext,closing:closingController.guidance(),loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
       activityEnabled:!!elements.activityEnabled.checked,activityBusy:!!registry.busy,activityAvailable:!!registry.available,activityDirty:!!registry.dirty,activitySelected:!!registry.selected,canManageActivities:!!registry.canWrite,activityReason:!!get('#activity-registry-reason')?.value.trim(),activityValid,
       transferBusy:!!state.transferActionBusy,transferSyncing:!!state.transferPeriodSyncing,transferError:!!state.transferPeriodError,transferAvailable:!!transferAnalysis()?.appliedRules?.activityDemand && transferAnalysis().appliedRules.activityDemand.enabled!==false && transferAnalysis().appliedRules.activityDemand.method==='monthly-target',transferDraft:!!state.transferDraft,transferDirty:!!state.transferDraftDirty,canSaveTransfer:!get('#save-transfer-activity-draft').disabled,canPublishTransfer:!get('#publish-transfer-activity').disabled,
       dates:!!(elements.month.value&&elements.orderDate.value),master:!!(state.masterFile||state.masterWorkbook),inventory:!!state.inventoryFile,pending:!!state.pendingFiles.length,transfer:!!state.transferFile,sales:!!state.salesFiles.length,analyzeReady:!elements.analyze.disabled,importProgress:state.importProgress,fileCount:[state.inventoryFile,state.pendingFiles.length>0,state.transferFile,state.salesFiles.length>0].filter(Boolean).length};
