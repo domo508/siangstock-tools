@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; connect-src 'self' https://accounts.google.com https://oauth2.googleapis.com https://openidconnect.googleapis.com https://www.googleapis.com https://sheets.googleapis.com https://gmail.googleapis.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
   <title>庫存採購規劃｜翔仔居家</title>
   <link rel="stylesheet" href="../cost-analysis/style.css?v=20260828-procurement-r1">
-  <link rel="stylesheet" href="style.css?v=20261204-procurement-forecast-required-r1">
+  <link rel="stylesheet" href="style.css?v=20261204-procurement-new-product-reuse-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -351,9 +351,9 @@
           <p>依目前工作情況選一種方式；一般採購仍由上方「產生採購建議」開始。</p>
         </div>
         <div class="special-workflow-grid">
-          <article class="workflow-choice-card">
+          <article class="workflow-choice-card" id="new-product-card">
             <div class="workflow-choice-content">
-              <div class="workflow-choice-kicker"><strong>需先完成最新資料計算</strong></div>
+              <div class="workflow-choice-kicker"><strong>可沿用最近母批次</strong></div>
               <h4>新品首批採購</h4>
               <p>系統依父材質、子材質、品類／尺寸與販售通路估算首月需求；同品類同尺寸的多個新品會共用需求池，產出建議後再於第一次回匯調整。</p>
               <ul class="workflow-choice-fields" aria-label="新品首批採購必要欄位">
@@ -363,6 +363,10 @@
             <div class="workflow-choice-actions">
               <a id="new-product-template-download" class="workflow-template-link" href="assets/new-product-initial-purchase-template.xlsx?v=20261019-new-product-system-r1" download="新品首批採購_匯入空白範本.xlsx"><span aria-hidden="true">↓</span>下載 Excel 空白範本</a>
               <label class="file-button workflow-file-button">選擇新品首批名單<input id="new-product-file" type="file" accept=".xlsx"></label>
+              <p id="new-product-file-name" class="file-name" aria-live="polite">尚未選擇新品名單</p>
+              <button id="new-product-load-parent" class="secondary-button" type="button">讀取／核對最近母批次</button>
+              <p id="new-product-reuse-status" class="main-status" role="status">選取新品名單後，可直接建立；會先核對最近母批次及資料日期，不需先重匯四檔。資料超過14天或缺漏時才要求補資料。</p>
+              <a class="workflow-template-link" href="#manual-source-title">前往補充最新資料</a>
               <button id="new-product-button" class="secondary-button workflow-create-button" type="button" disabled>建立新品首批建議</button>
             </div>
           </article>
@@ -726,28 +730,29 @@
   <script src="xlsx-style-runtime.js?v=20260930-month-end-r1"></script>
   <script src="../inventory/assets/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="core.js?v=20261204-procurement-forecast-required-r1"></script>
+  <script src="core.js?v=20261204-procurement-new-product-reuse-r1"></script>
   <script src="seasonal-model.js?v=20260918-seasonal-spring-r1"></script>
-  <script src="master-source-guard.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="google-sources.js?v=20261204-procurement-forecast-required-r1"></script>
+  <script src="master-source-guard.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="google-sources.js?v=20261204-procurement-new-product-reuse-r1"></script>
   <script src="../store-transfer/core.js?v=20261027-activity-transfer-r6"></script>
   <script src="../store-transfer/activity.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="activity-planning.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="shortage-batch.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="activity-period.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="activity-registry.js?v=20261204-procurement-forecast-required-r1"></script>
+  <script src="activity-planning.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="shortage-batch.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="activity-period.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="activity-registry.js?v=20261204-procurement-new-product-reuse-r1"></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
-  <script src="guidance.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="puyouma-order.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="puyouma-order-ui.js?v=20261204-procurement-forecast-required-r1"></script>
+  <script src="guidance.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="puyouma-order.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="puyouma-order-ui.js?v=20261204-procurement-new-product-reuse-r1"></script>
   <script src="../store-transfer/core.js?v=20261201-transfer-occupied-r1"></script>
   <script src="../store-transfer/new-products-core.js?v=20261116-new-product-allocation-r3"></script>
-  <script src="decision-query.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="workflow-period.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="month-end.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="forecast-policy.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="forecast-draft.js?v=20261204-procurement-forecast-required-r1"></script>
-  <script src="app.js?v=20261204-procurement-forecast-required-r1"></script>
+  <script src="decision-query.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="workflow-period.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="month-end.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="new-product-reuse.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="forecast-policy.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="forecast-draft.js?v=20261204-procurement-new-product-reuse-r1"></script>
+  <script src="app.js?v=20261204-procurement-new-product-reuse-r1"></script>
 </body>
 </html>

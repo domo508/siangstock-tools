@@ -1,5 +1,5 @@
 "use strict";
-importScripts("../inventory/assets/xlsx.full.min.js", "core.js?v=20261204-procurement-forecast-required-r1", "activity-planning.js?v=20261204-procurement-forecast-required-r1");
+importScripts("../inventory/assets/xlsx.full.min.js", "core.js?v=20261204-procurement-new-product-reuse-r1", "activity-planning.js?v=20261204-procurement-new-product-reuse-r1");
 let builder = null;
 self.onmessage = (event) => {
   const message = event.data || {};

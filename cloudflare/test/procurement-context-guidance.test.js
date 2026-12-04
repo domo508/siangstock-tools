@@ -71,3 +71,4 @@ it('歷史月份未接續時指引可操作的跨月入口，載入中等待，�
 });
 
 it('新建公司預估核對失敗時引導重新讀取，續作回匯仍不要求重做',()=>{expect(guide.resolve({...base,forecastError:true,forecastDirty:true}).target).toBe('#forecast-reload');expect(guide.resolve({...base,forecastError:true,forecastDirty:true,returnScope:true}).target).toBe('#review-file-label');});
+it('新品卡片依名單、來源核對及子批次下載分流，不要求重匯四檔',()=>{const s={...base,context:'new-product'};expect(guide.resolve(s).target).toBe('#new-product-file');expect(guide.resolve({...s,newProductFile:true}).target).toBe('#new-product-button');expect(guide.resolve({...s,newProductBusy:true}).busy).toBe(true);expect(guide.resolve({...s,newProductChild:true}).target).toBe('#download-button');expect(guide.progress(s).total).toBeUndefined();});

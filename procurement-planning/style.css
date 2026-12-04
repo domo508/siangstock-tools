@@ -1313,3 +1313,6 @@ body.cross-month-resume .stage-three,body.cross-month-resume .stage-two-results{
 .forecast-prerequisite { margin:18px 0; padding:14px; border:1px solid #d8e4e8; border-radius:12px; background:#eef6f8; overflow-wrap:anywhere; }
 .forecast-prerequisite p { margin:0 0 10px; line-height:1.6; }
 .forecast-prerequisite button { max-width:100%; white-space:normal; }
+
+#new-product-file-name,#new-product-load-parent,#new-product-reuse-status { grid-column:1/-1; max-width:100%; overflow-wrap:anywhere; }
+#new-product-reuse-status { margin:6px 0; font-size:.9rem; line-height:1.65; }

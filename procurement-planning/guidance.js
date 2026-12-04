@@ -13,6 +13,12 @@
   }
   function resolve(s){
     if(!s.loggedIn)return step('先確認公司登入與權限','請查看帳號與載入訊息；接續批次也需要公司權限。','#account-badge');
+    if(s.context==='new-product'){
+      if(s.newProductBusy)return step('正在核對母批次與新品資料','請等待本次來源與版本核對，不會改寫原母批次。','#new-product-reuse-status',true);
+      if(s.newProductChild)return step('新品子批次已建立','請下載這份新品子批次的審核表，再依原流程回匯。','#download-button');
+      if(!s.newProductFile)return step('選擇新品首批名單','可以沿用最近母批次，不必先重匯四檔；選檔後會顯示檔名。','#new-product-file');
+      return step('核對母批次並建立新品子批次','按建立會核對來源、日期及最新商品主檔；若資料不足，依卡片列出的項目補資料。','#new-product-button');
+    }
     if(s.context==='closing')return step(s.closing?.busy?'正在執行月底結算':s.closing?.saved?'本次結算已確認':s.closing?.ready?'核對結算報表及提醒':'準備月底結算資料','請核對獨立結算月份、整月來源與月底庫存；不需切換或重做採購批次。','#closing-status',!!s.closing?.busy);
     if(s.context==='decision-query')return step('商品採購判斷查詢','核對來源日期後輸入品名、品號或批次品號，再按查詢；不必重匯四檔，查詢不會切換採購批次。','#decision-query-card');
     if(s.summaryBusy)return step(s.approved?'核准已完成，正在處理摘要／同步':'正在核准／處理摘要','請等待原操作結果，不要重複核准；這個階段不需要重新匯入四類來源檔案。','#workflow-status',true);
@@ -58,6 +64,7 @@
     return step(s.analyzeReady?'下一步：產生採購建議':'確認必要來源與計算基準','核對日期、來源及季節模型後，再自行按原本的執行按鈕。',s.analyzeReady?'#analyze-button':'#source-title');
   }
   function progress(s){
+    if(s.context==='new-product')return {message:s.newProductBusy?'新品首批：正在核對原母批次及商品主檔':'新品首批：沿用母批次建立獨立子批次，來源日期及補件提示在卡片內'};
     if(s.context==='closing')return {message:s.closing?.busy?'月底結算：請等待本次資料解析及結果':'月底結算：獨立月份與來源，不影響正在操作的採購'};
     if(s.context==='decision-query')return {message:'唯讀查詢：來源與查詢結果顯示於商品採購判斷查詢卡片'};
     if(s.workflowLoading)return {message:'正在載入原批次並核對共用版本與台帳，不需重匯來源'};

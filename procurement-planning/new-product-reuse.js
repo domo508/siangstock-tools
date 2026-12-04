@@ -1,0 +1,62 @@
+/* Pure snapshot checks. No mutations, requests or business writes. */
+(function (root) {
+    'use strict';
+    const maxAgeDays = 14;
+    const fields = [['inventoryDate', '庫存'], ['pendingDate', '採購未交'], ['transferDate', '調撥'], ['salesDate', '銷售']];
+    function day(value) { if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+        return NaN; const n = Date.parse(value + 'T00:00:00Z'); return Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === value ? n : NaN; }
+    function parent(d) { return !!d?.analysis && d.stage === 'analysis' && (!d.parentBatchId || d.parentBatchId === d.id) && !d.activeWorkUnit && !d.returnScope && (!d.workflowType || ['system_recommendation', 'store_shortage_replenishment'].includes(d.workflowType)) && !d.analysis.meta?.newProductOrigin; }
+    function created(d) { const m = String(d?.id || '').match(/^PLAN-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-/); return m ? m.slice(1).join('') : String(d.createdAt || d.updatedAt || '').replace(/\D/g, '').slice(0, 14); }
+    function newest(records) { return records.filter(parent).sort((a, b) => created(b).localeCompare(created(a)) || String(b.id).localeCompare(String(a.id)))[0] || null; }
+    function assess(d, today, requested = []) {
+        const issues = [], base = d?.analysis, catalog = base?.manualAdditionCatalog, dates = d?.controls || {}, now = day(today);
+        if (!parent(d))
+            issues.push('找不到完整母批次；請先在本頁完成一次最新資料計算，或發布完整母批次。');
+        for (const [key, label] of fields) {
+            const n = day(dates[key]);
+            if (!Number.isFinite(n) || !Number.isFinite(now) || n > now || now - n > maxAgeDays * 86400000)
+                issues.push(`${label}資料${!Number.isFinite(n) ? '缺少截止日' : n > now ? '日期在未來' : `已超過${maxAgeDays}天`}；請補最新${label}資料並完成計算。`);
+        }
+        if (!Array.isArray(base?.rows) || !base.rows.length || base.rows.some(r => typeof r.forecastDailyQty !== 'number' || !Number.isFinite(r.forecastDailyQty) || r.forecastDailyQty < 0 || typeof r.recent12Qty !== 'number' || !Number.isFinite(r.recent12Qty) || !r.storeDailyByCode || typeof r.storeDailyByCode !== 'object'))
+            issues.push('母批次缺少完整同類商品銷售／通路基準；請補銷售與正式季節模型並完成最新資料計算。');
+        const proof = base?.meta?.masterSource;
+        if (!proof?.id || !proof.modifiedTime || !/^[a-f0-9]{64}$/i.test(proof.sha256 || ''))
+            issues.push('母批次未保存可核對的商品主檔版本；請補最新主檔並完成計算。');
+        if (catalog?.version !== 1 || !Array.isArray(catalog.rows) || catalog.itemCount !== catalog.rows.length || catalog.sourceHash !== proof?.sha256 || catalog.dataAsOfDate !== dates.inventoryDate)
+            issues.push('母批次的完整商品／庫存目錄缺漏或版本不符；請補最新主檔、庫存、採購與調撥資料並完成計算。');
+        const bySku = new Map();
+        for (const r of catalog?.rows || []) {
+            if (!r?.sku || bySku.has(r.sku)) {
+                issues.push('母批次商品目錄有重複或空白品號，請重新計算。');
+                break;
+            }
+            bySku.set(r.sku, r);
+        }
+        for (const source of requested) {
+            const r = bySku.get(source.sku);
+            if (!r) {
+                issues.push(`${source.sku}不在母批次商品／庫存快照；請補最新主檔、庫存、採購與調撥資料，不能假設庫存及未交量為0。`);
+                continue;
+            }
+            for (const [key, label] of [['inventoryQty', '庫存'], ['pendingQty', '採購未交']])
+                if (typeof r[key] !== 'number' || !Number.isFinite(r[key]) || r[key] < 0)
+                    issues.push(`${source.sku}缺少有效${label}數量，請補資料；未使用0代替。`);
+            if (r.automaticExclusionReason || r.ruleFlags?.blacklisted || r.ruleFlags?.gift)
+                issues.push(`${source.sku}受原批次排除規則限制：${r.automaticExclusionReason || '黑名單／贈品'}。`);
+        }
+        return { ready: !issues.length, issues: [...new Set(issues)], dates: Object.fromEntries(fields.map(([key, label]) => [label, dates[key] || '未記錄'])), maxAgeDays };
+    }
+    function inputs(d, requested, master) {
+        const base = d.analysis, cat = base.manualAdditionCatalog.rows, bySku = new Map(cat.map(r => [r.sku, r]));
+        const baseCopy = structuredClone(base), seen = new Set(baseCopy.rows.map(r => r.sku));
+        for (const source of requested)
+            if (!seen.has(source.sku)) {
+                baseCopy.rows.push(structuredClone(bySku.get(source.sku)));
+                seen.add(source.sku);
+            }
+        const records = master?.records || cat.map(r => ({ ...structuredClone(r) }));
+        return { baseAnalysis: baseCopy, master: master || { records, bySku: new Map(records.map(r => [r.sku, r])) }, inventory: { bySku: new Map(requested.map(r => [r.sku, { availableQuantity: bySku.get(r.sku).inventoryQty, quantity: bySku.get(r.sku).inventoryQty }])) }, pendingReports: [] };
+    }
+    function conflicts(batches, requested, cutoff, parentId) { const skus = new Set(requested.map(r => r.sku)); return batches.filter(b => b.status !== 'revoked').flatMap(b => (b.processed_items || []).filter(r => skus.has(r.sku) && Number(r.approved_quantity) > 0 && (b.parent_batch_id === parentId || b.workflow_type === 'new_product' || String(b.created_at || '').slice(0, 10) >= cutoff)).map(r => ({ sku: r.sku, batchId: b.id }))); }
+    root.NewProductReuse = Object.freeze({ maxAgeDays, parent, newest, assess, inputs, conflicts });
+})(globalThis);
