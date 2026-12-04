@@ -1211,8 +1211,11 @@ async function monthPlan(request: Request, env: ProcurementEnv): Promise<Respons
 async function saveMonthPlan(request: Request, env: ProcurementEnv): Promise<Response> {
   requireSameOrigin(request, env);
   const { email: actor } = await verifyApprover(request, env);
+  if (request.headers.get("X-Procurement-Version") !== ACTIVITY_VERSION) throw new RequestValidationError("業績預估儲存已有新版，請先保留內容並重新載入最新版。", 409);
   const input = await body(request);
   const analysisMonth = month(input.analysisMonth);
+  const previous = await env.DB.prepare("SELECT updated_at FROM procurement_month_plans WHERE analysis_month = ?").bind(analysisMonth).first<{updated_at:string}>();
+  if (typeof input.expectedUpdatedAt !== "string" || input.expectedUpdatedAt !== (previous?.updated_at || "")) throw new RequestValidationError("公司預估已由其他操作更新；本頁內容未覆蓋，請先重新讀取並比對本機暫存。", 409);
   const checkpoint = string(input.checkpoint || "month-start", "使用時點", 20);
   if (!["month-start", "mid-month", "month-end"].includes(checkpoint)) throw new RequestValidationError("使用時點格式錯誤。");
   const revenueChannels = Array.isArray(input.revenueChannels) ? input.revenueChannels : [];
@@ -1235,24 +1238,21 @@ async function saveMonthPlan(request: Request, env: ProcurementEnv): Promise<Res
     ? requestedReleasedBudgetAmount
     : Math.round(fullBudgetAmount * 0.5 * 100) / 100);
   const sourceNote = string(input.sourceNote, "額度來源註記", 500);
-  const now = new Date().toISOString();
+  const now = new Date(Math.max(Date.now(), (Date.parse(previous?.updated_at || "") || 0) + 1)).toISOString();
   const snapshot = JSON.stringify({
     analysisMonth, checkpoint, scenario: "neutral", forecastRevenue, forecastCostOutflow,
     targetEndingInventoryCost, openingInventoryCost, expectedSupplierReturns,
     budgetAmount: releasedBudgetAmount, releasedBudgetAmount, fullBudgetAmount,
     revenueChannels: normalizedChannels, sourceNote, updatedAt: now, updatedBy: actor
   });
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO procurement_month_plan_history (analysis_month, checkpoint, snapshot, created_at, created_by) VALUES (?, ?, ?, ?, ?)").bind(analysisMonth, checkpoint, snapshot, now, actor),
+  const saved = await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO procurement_month_plans (analysis_month, scenario, forecast_revenue, forecast_cost_outflow, target_ending_inventory_cost, opening_inventory_cost, expected_supplier_returns, budget_amount, full_budget_amount, revenue_channels, source_note, created_at, created_by, updated_at, updated_by) VALUES (?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(analysis_month) DO UPDATE SET forecast_revenue = excluded.forecast_revenue, forecast_cost_outflow = excluded.forecast_cost_outflow, target_ending_inventory_cost = excluded.target_ending_inventory_cost, opening_inventory_cost = excluded.opening_inventory_cost, expected_supplier_returns = excluded.expected_supplier_returns, budget_amount = excluded.budget_amount, full_budget_amount = excluded.full_budget_amount, revenue_channels = excluded.revenue_channels, source_note = excluded.source_note, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-    ).bind(analysisMonth, forecastRevenue, forecastCostOutflow, targetEndingInventoryCost, openingInventoryCost, expectedSupplierReturns, releasedBudgetAmount, fullBudgetAmount, JSON.stringify(normalizedChannels), sourceNote, now, actor, now, actor)
+      "INSERT INTO procurement_month_plans (analysis_month, scenario, forecast_revenue, forecast_cost_outflow, target_ending_inventory_cost, opening_inventory_cost, expected_supplier_returns, budget_amount, full_budget_amount, revenue_channels, source_note, created_at, created_by, updated_at, updated_by) SELECT ?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = '' OR EXISTS (SELECT 1 FROM procurement_month_plans WHERE analysis_month = ? AND updated_at = ?) ON CONFLICT(analysis_month) DO UPDATE SET forecast_revenue = excluded.forecast_revenue, forecast_cost_outflow = excluded.forecast_cost_outflow, target_ending_inventory_cost = excluded.target_ending_inventory_cost, opening_inventory_cost = excluded.opening_inventory_cost, expected_supplier_returns = excluded.expected_supplier_returns, budget_amount = excluded.budget_amount, full_budget_amount = excluded.full_budget_amount, revenue_channels = excluded.revenue_channels, source_note = excluded.source_note, updated_at = excluded.updated_at, updated_by = excluded.updated_by WHERE procurement_month_plans.updated_at = ?"
+    ).bind(analysisMonth, forecastRevenue, forecastCostOutflow, targetEndingInventoryCost, openingInventoryCost, expectedSupplierReturns, releasedBudgetAmount, fullBudgetAmount, JSON.stringify(normalizedChannels), sourceNote, now, actor, now, actor, input.expectedUpdatedAt, analysisMonth, input.expectedUpdatedAt, input.expectedUpdatedAt),
+    env.DB.prepare("INSERT INTO procurement_month_plan_history (analysis_month, checkpoint, snapshot, created_at, created_by) SELECT ?, ?, ?, ?, ? WHERE changes() = 1").bind(analysisMonth, checkpoint, snapshot, now, actor)
   ]);
-  const row = await env.DB.prepare(
-    "SELECT analysis_month, scenario, forecast_revenue, forecast_cost_outflow, target_ending_inventory_cost, opening_inventory_cost, expected_supplier_returns, budget_amount, full_budget_amount, revenue_channels, source_note, updated_at, updated_by FROM procurement_month_plans WHERE analysis_month = ?"
-  ).bind(analysisMonth).first<Record<string, unknown>>();
-  if (!row) throw new RequestValidationError("本月額度資料儲存失敗。", 503);
-  return json({ month: analysisMonth, plan: serializeMonthPlan(row) });
+  if (Number(saved[0].meta.changes || 0) !== 1 || Number(saved[1].meta.changes || 0) !== 1) throw new RequestValidationError("公司預估版本已更新，未覆蓋；請重新讀取並比對本機暫存。", 409);
+  return json({ month: analysisMonth, plan: {...JSON.parse(snapshot),terminalForecastRevenue:Math.round(normalizedChannels.reduce((sum,row)=>sum+row.amount,0)*100)/100} });
 }
 
 async function procurementHistory(request: Request, env: ProcurementEnv): Promise<Response> {

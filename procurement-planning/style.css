@@ -1296,6 +1296,11 @@ body.history-readonly .stage-two, body.history-readonly #workflow-operations[ine
 .decision-supply p,.decision-narrative p { margin:6px 0; line-height:1.75; overflow-wrap:anywhere; }
 .decision-narrative { margin:14px 0; padding:10px 0; border-block:1px solid #d8e4e8; }
 .decision-narrative summary { cursor:pointer; color:#176b87; font-weight:600; }
+.forecast-storage { background:#eef6f8; border:1px solid #d8e4e8; border-radius:12px; padding:14px; margin:12px 0; overflow-wrap:anywhere; }
+.forecast-storage p { margin:8px 0; line-height:1.6; }
+.forecast-storage button { margin:8px 8px 0 0; max-width:100%; white-space:normal; }
+.forecast-storage table { width:100%; table-layout:fixed; font-size:.88rem; }
+.forecast-storage th,.forecast-storage td { padding:6px; overflow-wrap:anywhere; }
 @media(max-width:600px){.decision-heading{gap:10px;flex-wrap:wrap}.decision-source-box{padding:14px}.decision-filter-controls{grid-template-columns:minmax(0,1fr)}.decision-source-controls{align-items:stretch}.decision-source-controls>*{flex-basis:100%;max-width:100%}.decision-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.decision-item{padding:12px}.decision-query-entry{justify-content:stretch}.decision-query-entry a{justify-content:center;width:100%}}
 
 /* Independent closing: no fixed overlay or shared purchase form controls. */

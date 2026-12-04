@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261202-procurement-decision-context-r1";
+  const APP_VERSION = "20261204-procurement-forecast-guard-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261202-procurement-decision-context-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-forecast-guard-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -1156,7 +1156,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261202-procurement-decision-context-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-forecast-guard-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -1867,8 +1867,59 @@
     if (month === 0) { year -= 1; month = 12; }
     return `${year}-${String(month).padStart(2, "0")}`;
   }
+  let forecastStore;
+  const forecastWriterId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  function localForecastStore() { return forecastStore ||= globalThis.ProcurementForecastDraft.createStore({ storage: localStorage, writerId: forecastWriterId }); }
+  function captureForecastInputs() {
+    return { revenueChannels: state.revenueChannels.map(row=>({...row})), forecastCostRate: state.forecastCostRate,
+      ...Object.fromEntries(['forecastRevenue','forecastCost','targetEndingCost','openingCost','supplierReturns','releasedBudget'].map(key=>[key,String(elements[key].value)])), sourceNote:elements.budgetSourceNote.value };
+  }
+  function forecastTime(value) { return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+'（台北）' : '時間未記錄'; }
+  function preserveForecastInputs() {
+    if(!state.budgetDirty||!state.config?.permissions?.canManageBudget||!state.budgetEditingMonth)return;
+    try { state.forecastDraftRecord=localForecastStore().write(state.config.email,state.budgetEditingMonth,captureForecastInputs(),state.monthPlan?.analysisMonth===state.budgetEditingMonth?state.monthPlan.updatedAt:'');state.forecastStorageError=''; }
+    catch(error){state.forecastStorageError=`本機暫存失敗：${error.message}。請勿關閉頁面，先儲存至公司或另行保留輸入。`;}
+  }
+  function renderForecastGuard() {
+    const saveState=get('#forecast-save-state'); if(!saveState)return;
+    const editable=state.config?.permissions?.canManageBudget===true,month=elements.month.value,plan=state.monthPlan?.analysisMonth===month?state.monthPlan:null;
+    saveState.textContent=state.forecastSaving?'正在儲存至公司，請等候結果…':state.budgetDirty?'尚未儲存至公司':state.budgetLoadedMonth!==month?'尚未完成公司預估讀取':plan?'已儲存至公司':'本月尚無公司已儲存預估';
+    get('#forecast-last-saved').textContent=plan?`公司共用最後成功儲存：${forecastTime(plan.updatedAt)}・帳號：${plan.updatedBy||'未記錄'}。`:state.budgetLoadedMonth===month?'公司共用最後成功儲存：本月尚無紀錄。':'公司共用最後成功儲存：尚未確認，請完成讀取；不能視為沒有資料。';
+    const record=state.forecastDraftRecord?.month===month?state.forecastDraftRecord:null;
+    get('#forecast-local-state').textContent=state.forecastStorageError||(record&&state.budgetDirty?`未儲存輸入已暫存於本機：${forecastTime(record.updatedAt)}・${record.email}。僅限這台電腦的這個瀏覽器，不是公司已儲存資料。`:'本機暫存只留在這台電腦、這個瀏覽器，依帳號及月份區分；不是公司已儲存資料。');
+    if(state.forecastSwitchNotice)get('#forecast-local-state').textContent+=' '+state.forecastSwitchNotice;
+    let candidates=[];try{if(editable){const found=localForecastStore().list(state.config.email,month);candidates=found.records.filter(r=>!(state.budgetDirty&&(r.key===record?.key||r.key===state.forecastRestoredRecord?.key)));if(found.invalidCount)get('#forecast-local-state').textContent+=` 另有${found.invalidCount}份暫存格式無法驗證，未自動採用或刪除。`;}}catch(error){get('#forecast-local-state').textContent+=` 本機暫存無法讀取：${error.message}`;}
+    state.forecastRecovery=candidates[0]||null;get('#forecast-recovery').hidden=!state.forecastRecovery;
+    const candidate=state.forecastRecovery;
+    if(candidate){
+      get('#forecast-recovery-info').textContent=`找到${candidates.length}份${month}本機暫存；將恢復最近一份：${forecastTime(candidate.updatedAt)}・${candidate.email}。${candidate.baseUpdatedAt!==(plan?.updatedAt||'')?'公司版本已變更，請先比對差異。':''}恢復只填回本頁，仍須另按儲存至公司。`;
+      const table=document.createElement('table'),head=document.createElement('tr');for(const label of ['公司／通路','本機暫存','公司已儲存']){const th=document.createElement('th');th.textContent=label;head.append(th);}table.append(head);
+      const cloud=plan?.revenueChannels||[],local=candidate.values.revenueChannels,key=r=>r.company+'／'+r.channel;
+      for(const row of [...local,...cloud.filter(r=>!local.some(x=>key(x)===key(r)))]){const tr=document.createElement('tr'),l=local.find(x=>key(x)===key(row)),c=cloud.find(x=>key(x)===key(row));for(const value of [key(row),!l?'無此列':l.amount===null?'未填':formatCurrency(l.amount),!c?'無此列':c.amount===null?'未填':formatCurrency(c.amount)]){const td=document.createElement('td');td.textContent=value;tr.append(td);}table.append(tr);}
+      const comparisonFields=[['寬承預估營收','forecastRevenue','forecastRevenue'],['整月預估成本耗用','forecastCost','forecastCostOutflow'],['目標期末庫存成本','targetEndingCost','targetEndingInventoryCost'],['期初庫存成本','openingCost','openingInventoryCost'],['預計供應商退貨','supplierReturns','expectedSupplierReturns'],['已釋放額度','releasedBudget','releasedBudgetAmount'],['來源註記','sourceNote','sourceNote']];
+      for(const [label,localKey,cloudKey] of comparisonFields){const tr=document.createElement('tr');for(const value of [label,candidate.values[localKey]||'未填',plan?.[cloudKey]??'無紀錄']){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}table.append(tr);}
+      get('#forecast-recovery-comparison').replaceChildren(table);
+    }
+    for(const id of ['forecast-restore','forecast-discard'])get('#'+id).disabled=!editable||state.historyMode||state.budgetLoadedMonth!==month||!!state.forecastSaving||!!state.forecastLoading;
+    get('#forecast-reload').disabled=!state.config||!!state.forecastSaving||!!state.forecastLoading;
+    const inputsDisabled=!editable||state.historyMode||state.budgetLoadedMonth!==month||!!state.forecastLoading;
+    [elements.addChannel,elements.forecastRevenue,elements.releasedBudget,elements.budgetSourceNote].forEach(element=>{element.disabled=inputsDisabled;});
+    elements.saveBudget.disabled=inputsDisabled||!!state.forecastSaving;
+  }
+  function restoreForecastDraft() {
+    const draft=state.forecastRecovery;if(!draft||state.historyMode||!state.config?.permissions?.canManageBudget||draft.email!==state.config.email.toLowerCase()||draft.month!==elements.month.value||state.forecastSaving)return;
+    const changed=draft.baseUpdatedAt!==(state.monthPlan?.updatedAt||'');
+    if((changed||state.budgetDirty)&&!confirm(`${changed?'公司已儲存版本與這份暫存的原依據不同，請先比對上方金額。':''}恢復會替換本頁預估欄位，不會寫入公司。確定恢復？`))return;
+    preserveForecastInputs();const data=globalThis.ProcurementForecastDraft.values(draft.values);state.revenueChannels=data.revenueChannels;state.forecastCostRate=data.forecastCostRate;
+    for(const key of ['forecastRevenue','forecastCost','targetEndingCost','openingCost','supplierReturns','releasedBudget'])elements[key].value=data[key];elements.budgetSourceNote.value=data.sourceNote;
+    state.forecastRestoredRecord=draft;renderChannels();markBudgetDirty();elements.budgetPlanStatus.textContent='已恢復本機暫存至本頁，尚未儲存至公司；請確認內容後再按「儲存本月額度」。';
+  }
   function applyMonthPlan(plan) {
     state.monthPlan = plan;
+    state.budgetEditingMonth = elements.month.value;
+    state.budgetLoadedMonth = elements.month.value;
+    state.forecastDraftRecord = null;
+    state.forecastRestoredRecord = null;
     state.budgetDirty = false;
     state.revenueChannels = Array.isArray(plan?.revenueChannels) ? plan.revenueChannels.map((row) => ({ ...row })) : [];
     elements.forecastRevenue.value = String(plan?.forecastRevenue ?? 0);
@@ -1887,16 +1938,16 @@
     elements.releasedBudget.value = String(savedRelease.monthStartReleasedAmount);
     elements.budgetSourceNote.value = plan?.sourceNote || "";
     elements.budgetPlanStatus.textContent = plan
-      ? `已同步${plan.analysisMonth}中性情境：整月額度${formatCurrency(plan.fullBudgetAmount)}・已釋放${formatCurrency(plan.releasedBudgetAmount)}・更新${String(plan.updatedAt || "").replace("T", " ").slice(0, 19)}。`
+      ? `已同步${plan.analysisMonth}中性情境：整月額度${formatCurrency(plan.fullBudgetAmount)}・已釋放${formatCurrency(plan.releasedBudgetAmount)}・儲存成功${forecastTime(plan.updatedAt)}・帳號${plan.updatedBy||'未記錄'}。`
       : `${elements.month.value}尚無已核准月份快照；目前欄位只在本頁暫存。`;
-    renderChannels(); renderBudget();
+    renderChannels(); renderBudget(); renderForecastGuard();
   }
   function appendChannelOption(select, value, label = value) {
     const option = document.createElement("option");
     option.value = value; option.textContent = label; select.appendChild(option);
   }
   function renderChannels({ syncForecastRevenue = false } = {}) {
-    const editable = state.config?.permissions?.canManageBudget === true;
+    const editable = state.config?.permissions?.canManageBudget === true && state.budgetLoadedMonth===elements.month.value && !state.historyMode && !state.forecastLoading;
     const fragment = document.createDocumentFragment();
     state.revenueChannels.forEach((item, index) => {
       const row = document.createElement("tr");
@@ -2315,31 +2366,38 @@
     const response = await fetch(`/api/procurement/month-plan?month=${encodeURIComponent(monthValue)}`, { headers: { Accept: "application/json" }, cache: "no-store" });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    if(!Object.prototype.hasOwnProperty.call(result,'plan'))throw new Error('公司預估回應不完整，未採用。');
+    if(result.plan&&(result.plan.analysisMonth!==monthValue||!Number.isFinite(Date.parse(result.plan.updatedAt))||!result.plan.updatedBy))throw new Error('公司預估回應的月份或儲存版本不完整，未採用。');
     return result.plan || null;
   }
-  async function loadMonthPlan() {
+  async function loadMonthPlan({force=false}={}) {
     if (!state.config || !elements.month.value) return;
     const requestedMonth = elements.month.value;
+    if(state.forecastSaving)return;
+    if(state.budgetDirty&&state.budgetEditingMonth===requestedMonth&&!force){preserveForecastInputs();renderForecastGuard();return;}
+    if(state.budgetDirty&&state.budgetEditingMonth!==requestedMonth){preserveForecastInputs();state.forecastSwitchNotice=`已保留${state.budgetEditingMonth}未儲存輸入；切回該月份可恢復。`;}
+    const loadId=(state.forecastLoadId||0)+1;state.forecastLoadId=loadId;state.forecastLoading=true;renderChannels();renderForecastGuard();
     try {
       const plan = await fetchMonthPlan(requestedMonth);
-      if (elements.month.value !== requestedMonth) return;
+      if (elements.month.value !== requestedMonth||state.forecastLoadId!==loadId) return;
       if (plan) return applyMonthPlan(plan);
       const priorMonth = previousMonthValue(requestedMonth);
       const priorPlan = priorMonth ? await fetchMonthPlan(priorMonth) : null;
-      if (elements.month.value !== requestedMonth) return;
+      if (elements.month.value !== requestedMonth||state.forecastLoadId!==loadId) return;
       applyMonthPlan(null);
       const inheritedRows = inheritedChannelRows(priorPlan);
       if (inheritedRows.length) {
         state.revenueChannels = inheritedRows;
-        state.budgetDirty = true;
+        state.budgetDirty = false;
         elements.budgetPlanStatus.textContent = `已沿用${priorMonth}的公司與通路／門市，共${inheritedRows.length}列；本月預估營收金額均留白，請逐列填寫後再儲存。`;
         renderChannels(); renderBudget();
       }
     } catch (error) {
-      state.monthPlan = null;
-      state.budgetDirty = true;
+      if(elements.month.value!==requestedMonth||state.forecastLoadId!==loadId)return;
       elements.budgetPlanStatus.textContent = `月份額度同步失敗：${error.message}；正式核准前請重新整理。`;
       renderBudget();
+    } finally {
+      if(state.forecastLoadId===loadId){state.forecastLoading=false;renderChannels();renderForecastGuard();}
     }
   }
   function effectiveCostSummary() {
@@ -3663,14 +3721,19 @@
   }
   function markBudgetDirty() {
     state.budgetDirty = true;
+    state.budgetEditingMonth ||= elements.month.value;
+    state.budgetEditSerial=(state.budgetEditSerial||0)+1;
     elements.budgetPlanStatus.textContent = state.config?.permissions?.canManageBudget
       ? "通路預估或月份額度有尚未儲存的變更；儲存後其他使用者才會讀到。"
       : "目前是本頁暫算；採購核准者或最高權限可儲存為公司共用月份快照。";
-    renderBudget();
+    preserveForecastInputs();renderBudget();renderForecastGuard();
   }
   async function saveMonthPlan() {
     if (state.historyMode) { elements.budgetPlanStatus.textContent = "歷史查詢模式只能查看，不能改寫舊月份額度。"; return; }
     if (!state.config?.permissions?.canManageBudget) return;
+    if(state.forecastSaving||state.forecastLoading)return;
+    if(state.budgetLoadedMonth!==elements.month.value){elements.budgetPlanStatus.textContent='請先完成公司預估讀取，再儲存；本頁內容與本機暫存保留。';return;}
+    if(!await checkRuntimeVersion())return;
     if (!state.revenueChannels.length) {
       elements.budgetPlanStatus.textContent = "請先新增至少一個營收預估通路。";
       return;
@@ -3691,11 +3754,14 @@
       return;
     }
     elements.saveBudget.disabled = true;
+    preserveForecastInputs();const month=elements.month.value,email=state.config.email.toLowerCase(),serial=state.budgetEditSerial||0,draft=state.forecastDraftRecord,restored=state.forecastRestoredRecord;
+    state.forecastSaving=true;renderForecastGuard();
     const budget = currentBudget();
     const sourceNote = elements.budgetSourceNote.value.trim() || `${elements.month.value}中性情境管理輸入`;
     try {
       const result = await postJson("/api/procurement/month-plan", {
-        analysisMonth: elements.month.value,
+        analysisMonth: month,
+        expectedUpdatedAt:state.monthPlan?.analysisMonth===month?state.monthPlan.updatedAt:'',
         checkpoint: elements.checkpoint.value,
         forecastRevenue: Number(elements.forecastRevenue.value || 0),
         revenueChannels: state.revenueChannels,
@@ -3707,10 +3773,15 @@
         releasedBudgetAmount: budget.monthStartReleasedAmount,
         sourceNote
       }, {}, "PUT");
-      applyMonthPlan(result.plan);
+      if(result.plan?.analysisMonth!==month||!Number.isFinite(Date.parse(result.plan?.updatedAt))||result.plan?.updatedBy?.toLowerCase()!==email)throw new Error('儲存回覆不完整，尚不能確認成功；請重新讀取公司預估核對，勿重複送出。');
+      try{localForecastStore().clear(draft);localForecastStore().clear(restored);state.forecastStorageError='';}catch(error){state.forecastStorageError=`公司已儲存成功，但本機舊暫存無法清除：${error.message}`;}
+      if(elements.month.value===month&&state.config?.email?.toLowerCase()===email){
+        if((state.budgetEditSerial||0)===serial)applyMonthPlan(result.plan);
+        else {state.monthPlan=result.plan;state.budgetDirty=true;preserveForecastInputs();elements.budgetPlanStatus.textContent=`送出時的內容已於${forecastTime(result.plan.updatedAt)}由${result.plan.updatedBy}儲存成功；之後的新輸入尚未儲存，已保留本頁及本機暫存。`;}
+      }
     } catch (error) {
-      elements.budgetPlanStatus.textContent = `月份額度儲存失敗：${error.message}`;
-    } finally { elements.saveBudget.disabled = false; }
+      preserveForecastInputs();elements.budgetPlanStatus.textContent = `月份額度儲存未完成：${error.message}；本頁輸入與可用的本機暫存保留，不會自動重送。`;
+    } finally { state.forecastSaving=false;renderForecastGuard(); }
   }
   async function downloadRecommendation() {
     if (!state.analysis || !state.activeWorkUnit) return;
@@ -4146,6 +4217,8 @@
     updateReadyState();
   }));
   elements.month.addEventListener("change", () => {
+    if(state.forecastSaving){elements.month.value=state.budgetEditingMonth||elements.month.value;elements.budgetPlanStatus.textContent='月份預估正在儲存，請等候結果再切換月份。';return;}
+    if(state.budgetDirty&&state.budgetEditingMonth!==elements.month.value){preserveForecastInputs();if(!confirm(`${state.budgetEditingMonth}預估尚未儲存至公司。${state.forecastStorageError?'本機暫存失敗，切換可能遺失輸入，請先另行保留。':'已保留本機暫存，切回該月可恢復。'}確定切換月份？`)){elements.month.value=state.budgetEditingMonth;return;}}
     if (state.analysis || state.monthEndWorkbook) invalidateAnalysis();
     state.sharedCostSnapshot = null; renderCostSnapshotStatus(); renderModelStatus(); updateReadyState();
     applyHistoryMode();
@@ -4160,8 +4233,13 @@
   }));
   elements.forecastRevenue.addEventListener("input", () => { updateAutomaticForecastCost(); markBudgetDirty(); });
   elements.releasedBudget.addEventListener("input", markBudgetDirty);
-  elements.budgetSourceNote.addEventListener("input", () => { elements.budgetPlanStatus.textContent = "額度來源註記尚未儲存。"; });
+  elements.budgetSourceNote.addEventListener("input", markBudgetDirty);
   elements.purchasedToDate.addEventListener("input", renderBudget); elements.saveBudget.addEventListener("click", saveMonthPlan);
+  get('#forecast-restore').addEventListener('click',restoreForecastDraft);
+  get('#forecast-discard').addEventListener('click',()=>{const draft=state.forecastRecovery;if(!draft||state.forecastSaving||!state.config?.permissions?.canManageBudget||state.historyMode)return;if(!confirm('確定捨棄畫面所列的這一份本機暫存？不會刪除公司預估或其他分頁暫存。'))return;try{localForecastStore().clear(draft);renderForecastGuard();}catch(error){elements.budgetPlanStatus.textContent=`暫存未捨棄：${error.message}`;}});
+  get('#forecast-reload').addEventListener('click',async()=>{if(state.forecastSaving||!await checkRuntimeVersion())return;if(state.budgetDirty){preserveForecastInputs();if(!confirm(`重新讀取會以公司已儲存內容替換本頁欄位。${state.forecastStorageError?'本機暫存失敗，請先另行保留！':'未儲存內容已保留本機，可再恢復比對。'}確定重新讀取？`))return;}await loadMonthPlan({force:true});});
+  window.addEventListener('beforeunload',event=>{if(state.budgetDirty||state.forecastSaving){preserveForecastInputs();event.preventDefault();event.returnValue='';}});
+  window.addEventListener('storage',event=>{if(event.key?.startsWith('siangstock-forecast-draft-v1:'))renderForecastGuard();});
   elements.addChannel.addEventListener("click", addRevenueChannel); elements.refreshQueue.addEventListener("click", loadLedger); elements.refreshSharedDrafts.addEventListener("click", loadSharedWorkflowDrafts);
   elements.googleConnect.addEventListener("click", connectGoogle); elements.summaryAuthConnect.addEventListener("click", connectGoogle); elements.autoSource.addEventListener("click", loadAutomaticSources);
   elements.storeShortageRows.addEventListener("click", decideStoreShortage);

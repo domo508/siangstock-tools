@@ -2828,7 +2828,7 @@ describe("採購規劃前台與入口", () => {
     expect(toolApp).toContain('!currentBatchIds.has(row.id)');
     expect(procurementWorker).toContain('assigned_checkpoint');
     expect(procurementWorker).toContain('procurement_batch_erp_documents');
-    expect(procurementWorker).toContain("VALUES (?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(analysis_month)");
+    expect(procurementWorker).toContain("SELECT ?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE");
     expect(procurementWorker).not.toContain("VALUES (?, 'neutral', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(analysis_month)");
     expect(toolApp).toContain('setAutomaticSourceBusy(true, "正在取得 4 項最新資料…")');
     expect(toolApp).toContain('completed ? "重新取得最新資料" : "重試取得最新資料"');
