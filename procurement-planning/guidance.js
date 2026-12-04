@@ -13,6 +13,8 @@
   }
   function resolve(s){
     if(!s.loggedIn)return step('先確認公司登入與權限','請查看帳號與載入訊息；接續批次也需要公司權限。','#account-badge');
+    if(s.parentPublishing)return step('正在發布完整母批次供同仁共用','計算已完成，請等待共用成功；不會下單或改寫既有核准與ERP。','#parent-publication-status',true);
+    if(s.parentPublishFailed&&s.context==='sources')return step('母批次尚未確認共用成功','本機結果保留；先重試共用發布，不需重新計算。','#retry-parent-publication');
     if(s.context==='new-product'){
       if(s.newProductBusy)return step('正在核對母批次與新品資料','請等待本次來源與版本核對，不會改寫原母批次。','#new-product-reuse-status',true);
       if(s.newProductSupplement)return step('補齊新品庫存與未交資料','只需核對新增品號；空白不能當0，確認日期、數量與來源後再按建立。','#new-product-supplement');
@@ -65,6 +67,7 @@
     return step(s.analyzeReady?'下一步：產生採購建議':'確認必要來源與計算基準','核對日期、來源及季節模型後，再自行按原本的執行按鈕。',s.analyzeReady?'#analyze-button':'#source-title');
   }
   function progress(s){
+    if(s.parentPublishing)return {message:'母批次計算已完成，正在發布公司共用',status:'processing'};
     if(s.context==='new-product')return {message:s.newProductBusy?'新品首批：正在核對原母批次及商品主檔':'新品首批：沿用母批次建立獨立子批次，來源日期及補件提示在卡片內'};
     if(s.context==='closing')return {message:s.closing?.busy?'月底結算：請等待本次資料解析及結果':'月底結算：獨立月份與來源，不影響正在操作的採購'};
     if(s.context==='decision-query')return {message:'唯讀查詢：來源與查詢結果顯示於商品採購判斷查詢卡片'};

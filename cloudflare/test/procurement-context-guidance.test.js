@@ -74,3 +74,5 @@ it('新建公司預估核對失敗時引導重新讀取，續作回匯仍不要�
 it('新品卡片依名單、來源核對及子批次下載分流，不要求重匯四檔',()=>{const s={...base,context:'new-product'};expect(guide.resolve(s).target).toBe('#new-product-file');expect(guide.resolve({...s,newProductFile:true}).target).toBe('#new-product-button');expect(guide.resolve({...s,newProductBusy:true}).busy).toBe(true);expect(guide.resolve({...s,newProductChild:true}).target).toBe('#download-button');expect(guide.progress(s).total).toBeUndefined();});
 
 it('新品缺號時指引前往補充欄位，不誤催四檔或下載原子批次',()=>{const s={...base,context:'new-product',newProductFile:true,newProductSupplement:true,newProductChild:true};expect(guide.resolve(s).target).toBe('#new-product-supplement');expect(guide.resolve({...s,newProductBusy:true}).busy).toBe(true);expect(guide.resolve(s).hint).toContain('空白不能當0');});
+
+it('母批次發布中及失敗有真實指引，不催同仁重新計算',()=>{expect(guide.resolve({...base,context:'sources',parentPublishing:true}).target).toBe('#parent-publication-status');expect(guide.progress({...base,parentPublishing:true}).message).toContain('正在發布');expect(guide.resolve({...base,context:'sources',parentPublishFailed:true,analysis:true}).target).toBe('#retry-parent-publication');});

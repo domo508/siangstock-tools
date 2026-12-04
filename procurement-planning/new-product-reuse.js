@@ -6,7 +6,7 @@
     function day(value) { if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
         return NaN; const n = Date.parse(value + 'T00:00:00Z'); return Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === value ? n : NaN; }
     function parent(d) { return !!d?.analysis && d.stage === 'analysis' && (!d.parentBatchId || d.parentBatchId === d.id) && !d.activeWorkUnit && !d.returnScope && (!d.workflowType || ['system_recommendation', 'store_shortage_replenishment'].includes(d.workflowType)) && !d.analysis.meta?.newProductOrigin; }
-    function created(d) { const m = String(d?.id || '').match(/^PLAN-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-/); return m ? m.slice(1).join('') : String(d.createdAt || d.updatedAt || '').replace(/\D/g, '').slice(0, 14); }
+    function created(d) { const m = String(d?.id || '').match(/^PLAN-(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-/),started=d?.analysis?.meta?.calculationStartedAt; if(m&&typeof started==='string'&&Number.isFinite(Date.parse(started))&&started.replace(/\D/g,'').slice(0,14)===m.slice(1).join(''))return started.replace(/\D/g,'').slice(0,17);return m ? m.slice(1).join('')+'000' : String(d.createdAt || d.updatedAt || '').replace(/\D/g, '').slice(0, 17).padEnd(17,'0'); }
     function newest(records) { return records.filter(parent).sort((a, b) => created(b).localeCompare(created(a)) || String(b.id).localeCompare(String(a.id)))[0] || null; }
     function assess(d, today, requested = []) {
         const issues = [], base = d?.analysis, catalog = base?.manualAdditionCatalog, dates = d?.controls || {}, now = day(today);

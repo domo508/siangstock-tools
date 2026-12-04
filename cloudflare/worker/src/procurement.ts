@@ -6,6 +6,7 @@ import { activityRegistryRoute } from "./procurement-activities";
 import { readPendingPurchaseSnapshot, validatePendingOrders } from "./pending-purchases";
 import { ACTIVITY_VERSION } from "./procurement-activities";
 import { FIXED_SOURCES } from "./fixed-sources";
+import { completeParentPayload } from './procurement-parent';
 
 type ProcurementEnv = AccessConfig & { DB: D1Database; ALLOWED_ORIGINS: string; GOOGLE_OAUTH_CLIENT_ID?: string; PROCUREMENT_ACCESS_AUD?: string };
 
@@ -976,7 +977,7 @@ async function latestDecisionSource(request: Request, env: ProcurementEnv): Prom
        ELSE replace(replace(replace(replace(substr(created_at, 1, 19), '-', ''), ':', ''), 'T', ''), ' ', '') END DESC,
        created_at DESC, id DESC LIMIT 1`
   ).first<Record<string, unknown>>();
-  return json({ draft: row ? serializeCollaborationDraft(row, true) : null });
+  return json({ draft: row ? serializeCollaborationDraft(row, new URL(request.url).searchParams.get('metadata') !== '1') : null });
 }
 
 async function getCollaborationDraft(request: Request, env: ProcurementEnv, draftId: string): Promise<Response> {
@@ -989,9 +990,10 @@ async function getCollaborationDraft(request: Request, env: ProcurementEnv, draf
   return json({ draft: serializeCollaborationDraft(row, true) });
 }
 
-async function saveCollaborationDraft(request: Request, env: ProcurementEnv, draftId: string): Promise<Response> {
+async function saveCollaborationDraft(request: Request, env: ProcurementEnv, draftId: string, autoParent = false): Promise<Response> {
   requireSameOrigin(request, env);
   const actor = await verifyCompanyUser(request, procurementAccess(env));
+  if (autoParent && request.headers.get('X-Procurement-Version') !== ACTIVITY_VERSION) throw new RequestValidationError('母批次自動共用已有新版，請先保留內容並重新載入最新版。',409);
   const input = await collaborationBody(request);
   const id = string(draftId, "協作草稿編號", 100);
   const analysisMonth = month(input.analysisMonth);
@@ -1024,24 +1026,28 @@ async function saveCollaborationDraft(request: Request, env: ProcurementEnv, dra
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
   const actualSha256 = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
   if (actualSha256 !== payloadSha256) throw new RequestValidationError("協作草稿內容檢核失敗，請重新發布。");
+  const parentProof = autoParent ? await completeParentPayload(payload,payloadEncoding,{id,month:analysisMonth,checkpoint,workflowType}) : null;
+  if(autoParent && (stage!=='analysis' || batchId || parentBatchId!==id || workUnitIds!=='[]' || workUnitLabel!=='尚未選擇審核單位' || amount!==0)) throw new RequestValidationError('完整母批次外層身分不符，未發布。');
   const expectedRevision = Number(input.expectedRevision);
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0) throw new RequestValidationError("協作草稿版本格式錯誤。");
   const supplierSummary = JSON.stringify([...new Set(suppliers.map((value) => value.trim()))]);
   const now = new Date().toISOString();
-  const existing = await env.DB.prepare("SELECT revision, removed_at FROM procurement_collaboration_drafts WHERE id = ?").bind(id).first<{ revision: number; removed_at: string | null }>();
+  const existing = await env.DB.prepare("SELECT revision, removed_at, payload_sha256, stage, batch_id, parent_batch_id, work_unit_ids, work_unit_label FROM procurement_collaboration_drafts WHERE id = ?").bind(id).first<{ revision: number; removed_at: string | null; payload_sha256:string;stage:string;batch_id:string|null;parent_batch_id:string|null;work_unit_ids:string|null;work_unit_label:string|null }>();
   if (existing?.removed_at) throw new RequestValidationError("這筆協作草稿已由管理者移出共用清單；如需重新發布，請建立新的分批審核草稿。", 409);
+  if(autoParent && existing && (existing.payload_sha256!==payloadSha256 || existing.stage!=='analysis'||existing.batch_id||existing.parent_batch_id!==id||existing.work_unit_ids!=='[]'||existing.work_unit_label!=='尚未選擇審核單位')) throw new RequestValidationError('同編號共用批次已有其他內容或已處理，原資料保留，不自動覆蓋。',409);
   if (!existing) {
     if (expectedRevision !== 0) throw new RequestValidationError("協作草稿已不存在或版本已改變，請重新整理。", 409);
     await env.DB.prepare(
-      "INSERT INTO procurement_collaboration_drafts (id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, payload_encoding, payload, payload_sha256, revision, created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)"
-    ).bind(id, analysisMonth, checkpoint, workflowType, batchId || null, stage, workUnitLabel, parentBatchId || null, workUnitIds, supplierSummary, amount, payloadEncoding, payload, payloadSha256, now, actor, now, actor).run();
-  } else {
+      "INSERT INTO procurement_collaboration_drafts (id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, payload_encoding, payload, payload_sha256, revision, created_at, created_by, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)" + (autoParent ? ' ON CONFLICT(id) DO NOTHING' : '')
+    ).bind(id, analysisMonth, checkpoint, workflowType, batchId || null, stage, workUnitLabel, parentBatchId || null, workUnitIds, supplierSummary, amount, payloadEncoding, payload, payloadSha256, parentProof?.startedAt || now, actor, now, actor).run();
+  } else if(!autoParent) {
     if (Number(existing.revision) !== expectedRevision) throw new RequestValidationError("這筆協作草稿已由其他同事更新，為避免覆蓋，請重新開啟公司共用最新版。", 409);
     const updated = await env.DB.prepare(
       "UPDATE procurement_collaboration_drafts SET analysis_month = ?, checkpoint = ?, workflow_type = ?, batch_id = ?, stage = ?, work_unit_label = ?, parent_batch_id = ?, work_unit_ids = ?, supplier_summary = ?, amount = ?, payload_encoding = ?, payload = ?, payload_sha256 = ?, revision = revision + 1, updated_at = ?, updated_by = ? WHERE id = ? AND revision = ?"
     ).bind(analysisMonth, checkpoint, workflowType, batchId || null, stage, workUnitLabel, parentBatchId || null, workUnitIds, supplierSummary, amount, payloadEncoding, payload, payloadSha256, now, actor, id, expectedRevision).run();
     if (Number(updated.meta.changes || 0) !== 1) throw new RequestValidationError("這筆協作草稿已由其他同事更新，為避免覆蓋，請重新開啟公司共用最新版。", 409);
   }
+  if(autoParent){const check=await env.DB.prepare('SELECT payload_sha256, stage, removed_at FROM procurement_collaboration_drafts WHERE id = ?').bind(id).first<{payload_sha256:string;stage:string;removed_at:string|null}>();if(!check||check.payload_sha256!==payloadSha256||check.stage!=='analysis'||check.removed_at)throw new RequestValidationError('其他同事已建立不同內容的批次，原資料保留，請重新讀取共用來源。',409);}
   const saved = await env.DB.prepare(
     "SELECT id, analysis_month, checkpoint, workflow_type, batch_id, stage, work_unit_label, parent_batch_id, work_unit_ids, supplier_summary, amount, revision, created_at, created_by, updated_at, updated_by FROM procurement_collaboration_drafts WHERE id = ?"
   ).bind(id).first<Record<string, unknown>>();
@@ -1841,6 +1847,8 @@ export async function procurementRoute(request: Request, env: ProcurementEnv): P
   if (url.pathname === "/api/procurement/decision-source" && request.method === "GET") return latestDecisionSource(request, env);
   if (url.pathname === "/api/procurement/collaboration-drafts" && request.method === "GET") return listCollaborationDrafts(request, env);
   const collaborationDraftMatch = url.pathname.match(/^\/api\/procurement\/collaboration-drafts\/([^/]+)$/);
+  const autoParentMatch = url.pathname.match(/^\/api\/procurement\/auto-publish-parent\/([^/]+)$/);
+  if(autoParentMatch && request.method==='PUT') return saveCollaborationDraft(request,env,decodeURIComponent(autoParentMatch[1]),true);
   if (collaborationDraftMatch && request.method === "GET") return getCollaborationDraft(request, env, decodeURIComponent(collaborationDraftMatch[1]));
   if (collaborationDraftMatch && request.method === "PUT") return saveCollaborationDraft(request, env, decodeURIComponent(collaborationDraftMatch[1]));
   if (collaborationDraftMatch && request.method === "DELETE") return removeCollaborationDraft(request, env, decodeURIComponent(collaborationDraftMatch[1]));

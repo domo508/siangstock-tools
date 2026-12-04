@@ -2772,7 +2772,8 @@ describe("採購規劃前台與入口", () => {
     expect(toolApp).toContain("element.disabled = !canManageBudget");
     expect(toolHtml).toContain('id="forecast-revenue" type="number" min="0" step="1" value="0" disabled');
     expect(procurementWorker).not.toContain('只有最高權限可以移出公司共用協作草稿');
-    expect(toolApp).toContain("母批次・固定置頂");
+    expect(toolHtml).toContain("最新公司共用母批次");
+    expect(toolApp).toContain("本月份保留母批次・接續／查閱");
     expect(toolApp).toContain("舊版母批次・已被新版取代");
     expect(toolApp).toContain("已改為開啟原批次，未重複建立");
     expect(toolApp).toContain("已停止建立：目前開啟的是舊版母批次");
