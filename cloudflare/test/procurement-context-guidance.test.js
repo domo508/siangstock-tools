@@ -33,10 +33,10 @@ it('門市交接按讀取、重建、保存、發布分流，不要求新建採�
  expect(guide.progress(s).message).toContain('門市活動');expect(guide.progress(s).total).toBeUndefined();
 });
 it('只有新建採購顯示四類來源；真實讀檔進度和未完成總量仍保留',()=>{
- expect(guide.progress(base)).toMatchObject({current:0,total:4});
- expect(guide.progress({...base,importProgress:{current:2,total:5}})).toMatchObject({current:2,total:5});
+ expect(guide.progress({...base,forecastSaved:true})).toMatchObject({current:0,total:4});
+ expect(guide.progress({...base,forecastSaved:true,importProgress:{current:2,total:5}})).toMatchObject({current:2,total:5});
  expect(guide.resolve({...base,loggedIn:false,approved:true}).target).toBe('#account-badge');
- expect(guide.resolve({...base,master:true}).target).toBe('#inventory-file');
+ expect(guide.resolve({...base,forecastSaved:true,master:true}).target).toBe('#inventory-file');
 });
 it('主採購在本機讀取新指引模組，且指引只導航、不執行業務操作',()=>{
  const html=readFileSync('../procurement-planning/index.html','utf8');expect(html.indexOf('src="guidance.js?')).toBeLessThan(html.indexOf('src="app.js?'));
@@ -58,7 +58,7 @@ it.each(['returnScope','firstReview','review','batch','approved','analysis','mon
  const s={...base,monthStart:true,[stage]:true};expect(guide.resolve(s).target).not.toBe('#channel-forecast-title');expect(guide.progress(s).message).not.toContain('月初採購先');
  expect(guide.resolve({...s,context:'activity-settings',activityEnabled:false}).target).toBe('#activity-enabled');
 });
-it('月中及月底初始不自動要求重做月初業績預估',()=>{expect(guide.resolve({...base,monthStart:false}).target).toBe('#source-title');});
+it('月中新建也須已儲存預估；月底獨立驗證不經新建門檻',()=>{expect(guide.resolve({...base,monthStart:false}).target).toBe('#channel-forecast-title');expect(guide.resolve({...base,monthStart:false,forecastSaved:true}).target).toBe('#source-title');expect(guide.resolve({...base,context:'closing'}).target).toBe('#closing-status');});
 
 it('歷史月份未接續時指引可操作的跨月入口，載入中等待，已核對後沿原流程',()=>{
  const s={...base,historyMode:true};
@@ -69,3 +69,5 @@ it('歷史月份未接續時指引可操作的跨月入口，載入中等待，�
  const html=readFileSync('../procurement-planning/index.html','utf8');expect(html.indexOf('id="cross-month-list"')).toBeLessThan(html.indexOf('id="shared-draft-list"'));
  const css=readFileSync('../procurement-planning/style.css','utf8');expect(css).not.toContain('body.history-readonly .stage-three,');expect(css).toContain('body.history-readonly #workflow-operations[inert]');
 });
+
+it('新建公司預估核對失敗時引導重新讀取，續作回匯仍不要求重做',()=>{expect(guide.resolve({...base,forecastError:true,forecastDirty:true}).target).toBe('#forecast-reload');expect(guide.resolve({...base,forecastError:true,forecastDirty:true,returnScope:true}).target).toBe('#review-file-label');});

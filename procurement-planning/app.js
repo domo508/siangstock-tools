@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261204-procurement-forecast-guard-r1";
+  const APP_VERSION = "20261204-procurement-forecast-required-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-forecast-guard-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-forecast-required-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -1156,7 +1156,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-forecast-guard-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-forecast-required-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -1234,13 +1234,28 @@
     const strong = document.createElement("strong"); strong.className = `value ${className}`.trim(); strong.textContent = value;
     const span = document.createElement("span"); span.textContent = note; card.append(small, strong, span); return card;
   }
+  function newPlanForecastReadiness() {
+    if(state.newPlanForecastError)return {ready:false,reason:state.newPlanForecastError};
+    return globalThis.ProcurementForecastPolicy.readiness({month:elements.month.value,loadedMonth:state.budgetLoadedMonth,plan:state.monthPlan,channels:state.revenueChannels,dirty:state.budgetDirty,saving:state.forecastSaving,loading:state.forecastLoading});
+  }
+  async function assertNewPlanForecast(expected) {
+    const before=newPlanForecastReadiness();
+    if(!before.ready)throw new Error(before.reason);
+    const month=elements.month.value,updatedAt=state.monthPlan.updatedAt,serial=state.budgetEditSerial||0;
+    if(expected&&(expected.analysisMonth!==month||expected.updatedAt!==updatedAt))throw new Error('業績預估已在計算期間變更，未建立新母批次；請確認並重新產生建議。');
+    let shared;try{shared=await fetchMonthPlan(month);}catch(error){state.newPlanForecastError=`無法核對公司業績預估：${error.message}；未建立新母批次，請重新讀取公司預估後再試。`;throw new Error(state.newPlanForecastError);}
+    const after=newPlanForecastReadiness();
+    if(!after.ready||elements.month.value!==month||(state.budgetEditSerial||0)!==serial||state.monthPlan?.updatedAt!==updatedAt)throw new Error('業績預估或月份在核對期間有變更，未建立新母批次；請先儲存並重新確認。');
+    if(!shared||shared.updatedAt!==updatedAt||shared.updatedBy!==state.monthPlan.updatedBy||!globalThis.ProcurementForecastPolicy.channelsMatch(shared.revenueChannels,state.revenueChannels)){state.newPlanForecastError='公司業績預估版本已更新或不完整，未建立新母批次；本頁輸入保留，請重新讀取公司預估並比對本機暫存。';throw new Error(state.newPlanForecastError);}
+    return {analysisMonth:month,updatedAt,updatedBy:shared.updatedBy};
+  }
   function requirementsReady() {
     if (state.runtimeOutdated || elements.month.value < today().slice(0,7) || elements.checkpoint.value === "month-end") return false;
     const common = Boolean(state.config && state.procurementRules && (state.masterFile || state.masterWorkbook) && state.inventoryFile && state.pendingFiles.length && state.transferFile
       && state.salesFiles.length && elements.month.value
       && elements.inventoryDate.value && elements.pendingDate.value && elements.transferDate.value && elements.consignmentDate.value && elements.salesDate.value);
     if (elements.checkpoint.value === "month-end") return common;
-    return Boolean(common && state.marketingFile && state.modelFile && !modelRefreshRequired() && elements.orderDate.value);
+    return Boolean(common && newPlanForecastReadiness().ready && state.marketingFile && state.modelFile && !modelRefreshRequired() && elements.orderDate.value);
   }
   function updateReadyState() {
     const monthEndMode = elements.checkpoint.value === "month-end";
@@ -1254,7 +1269,10 @@
     elements.analyze.disabled = state.newCalculationBusy || state.masterGuardBusy || !requirementsReady();
     elements.runShortageOrder.disabled = !requirementsReady() || (state.newCalculationBusy || state.masterGuardBusy) || !state.storeShortageNeeds.some((row) => row.handling_mode === "new_order" && shortageBatch.remainingNeed(row) > 0);
     updateSpecialWorkflowReady();
-    if (!requirementsReady() && !state.analysis) setStatus(monthEndMode
+    const forecastGate=newPlanForecastReadiness();
+    get('#new-plan-forecast-status').textContent=forecastGate.reason;
+    get('#new-plan-forecast-goto').hidden=forecastGate.ready;
+    if (!requirementsReady() && !state.analysis) setStatus(!monthEndMode && !forecastGate.ready ? "新建前請先完成上方預估檢查；接續既有批次不用重填，請到第5張卡片操作。" : monthEndMode
       ? "月底驗證需準備商品主檔、最新庫存、全部狀態採購單、期間調撥單、普優瑪寄庫表與本月銷售；不需要季節模型或產生採購建議。"
       : (modelRefreshRequired()
         ? "請完成公司登入、日期與必要資料；本月季節模型需要提供或更新。"
@@ -1905,6 +1923,7 @@
     const inputsDisabled=!editable||state.historyMode||state.budgetLoadedMonth!==month||!!state.forecastLoading;
     [elements.addChannel,elements.forecastRevenue,elements.releasedBudget,elements.budgetSourceNote].forEach(element=>{element.disabled=inputsDisabled;});
     elements.saveBudget.disabled=inputsDisabled||!!state.forecastSaving;
+    updateReadyState();
   }
   function restoreForecastDraft() {
     const draft=state.forecastRecovery;if(!draft||state.historyMode||!state.config?.permissions?.canManageBudget||draft.email!==state.config.email.toLowerCase()||draft.month!==elements.month.value||state.forecastSaving)return;
@@ -1915,6 +1934,7 @@
     state.forecastRestoredRecord=draft;renderChannels();markBudgetDirty();elements.budgetPlanStatus.textContent='已恢復本機暫存至本頁，尚未儲存至公司；請確認內容後再按「儲存本月額度」。';
   }
   function applyMonthPlan(plan) {
+    state.newPlanForecastError="";
     state.monthPlan = plan;
     state.budgetEditingMonth = elements.month.value;
     state.budgetLoadedMonth = elements.month.value;
@@ -3347,8 +3367,8 @@
     if (state.newCalculationBusy || state.masterGuardBusy) return;
     state.newCalculationBusy = true; updateReadyState();
     if (!(await checkRuntimeVersion()) || !requirementsReady()) { state.newCalculationBusy = false; updateReadyState(); return; }
-    let verifiedMaster;
-    try { verifiedMaster = await verifyPlanningMaster(); }
+    let verifiedMaster,forecastProof;
+    try { forecastProof=await assertNewPlanForecast(); verifiedMaster = await verifyPlanningMaster(); }
     catch (error) { state.newCalculationBusy = false; updateReadyState(); setStatus(error.message, "error"); return; }
     if (elements.activityEnabled.checked && state.legacyActivity) { setStatus("請重新設定新版活動月份目標，再產生新的母批次；舊批次可直接續作與下載。", "warning"); state.newCalculationBusy = false; updateReadyState(); return; }
     if (elements.activityEnabled.checked && elements.checkpoint.value !== "month-end") { try { globalThis.ProcurementActivityPlanning.normalize(activitySettings(), elements.salesDate.value); } catch (error) { setStatus(error.message, "error"); state.newCalculationBusy = false; updateReadyState(); return; } }
@@ -3471,6 +3491,8 @@
       if (state.procurementRulesVersion !== calculationRulesVersion) throw new Error("公司採購規則已在計算期間更新，請保留檔案並重新產生建議。");
       if (backorderStamp !== JSON.stringify([get("#foreign-backorders").value, get("#foreign-backorders-confirmed").checked])) throw new Error("有效欠單設定已在計算期間變更，請重新產生建議。");
       analysis.appliedRules.version = calculationRulesVersion;
+      await assertNewPlanForecast(forecastProof);
+      analysis.meta.monthForecast=forecastProof;
       resultAdopted = true;
       state.analysis = analysis; state.baseAnalysis = analysis; state.workflowType = state.shortageRunMode === "new_order" ? "store_shortage_replenishment" : "system_recommendation";
       state.transferParentContext=null;state.transferPeriodError=false;state.transferPeriodSyncing=false;
@@ -4235,6 +4257,7 @@
   elements.releasedBudget.addEventListener("input", markBudgetDirty);
   elements.budgetSourceNote.addEventListener("input", markBudgetDirty);
   elements.purchasedToDate.addEventListener("input", renderBudget); elements.saveBudget.addEventListener("click", saveMonthPlan);
+  get('#new-plan-forecast-goto').addEventListener('click',event=>{event.preventDefault();get('#budget-details').open=true;const target=get('#channel-forecast-title');target.tabIndex=-1;target.scrollIntoView({behavior:'smooth',block:'center'});target.focus({preventScroll:true});});
   get('#forecast-restore').addEventListener('click',restoreForecastDraft);
   get('#forecast-discard').addEventListener('click',()=>{const draft=state.forecastRecovery;if(!draft||state.forecastSaving||!state.config?.permissions?.canManageBudget||state.historyMode)return;if(!confirm('確定捨棄畫面所列的這一份本機暫存？不會刪除公司預估或其他分頁暫存。'))return;try{localForecastStore().clear(draft);renderForecastGuard();}catch(error){elements.budgetPlanStatus.textContent=`暫存未捨棄：${error.message}`;}});
   get('#forecast-reload').addEventListener('click',async()=>{if(state.forecastSaving||!await checkRuntimeVersion())return;if(state.budgetDirty){preserveForecastInputs();if(!confirm(`重新讀取會以公司已儲存內容替換本頁欄位。${state.forecastStorageError?'本機暫存失敗，請先另行保留！':'未儲存內容已保留本機，可再恢復比對。'}確定重新讀取？`))return;}await loadMonthPlan({force:true});});
@@ -4337,7 +4360,7 @@
     let activityValid=false;try{globalThis.ProcurementActivityPlanning.normalize(activitySettings(),elements.salesDate.value || today());activityValid=true;}catch{}
     const forecastKeys=state.revenueChannels.map(row=>`${row.company}::${String(row.channel||'').trim().toLocaleLowerCase('zh-TW')}`);
     const forecastComplete=state.revenueChannels.length>0 && state.revenueChannels.every(row=>['寬承','寬沐'].includes(row.company)&&String(row.channel||'').trim()&&row.amount!=null&&row.amount!==''&&Number.isFinite(Number(row.amount))&&Number(row.amount)>=0) && new Set(forecastKeys).size===forecastKeys.length;
-    return {monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value,forecastDirty:!!state.budgetDirty,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,workflowLoading:!!state.workflowLoading,crossMonthVerified:!!state.crossMonthVerified,restoredWorkflow:!!state.restoredWorkflow,context:guidanceContext,closing:closingController.guidance(),loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
+    return {monthStart:elements.checkpoint.value==='month-start',forecastSaved:!!state.monthPlan && state.monthPlan.analysisMonth===elements.month.value && globalThis.ProcurementForecastPolicy.completeChannels(state.monthPlan.revenueChannels),forecastError:!!state.newPlanForecastError,forecastDirty:!!state.budgetDirty||!!state.newPlanForecastError,forecastComplete,canManageBudget:!!state.config?.permissions?.canManageBudget,historyMode:!!state.historyMode,workflowLoading:!!state.workflowLoading,crossMonthVerified:!!state.crossMonthVerified,restoredWorkflow:!!state.restoredWorkflow,context:guidanceContext,closing:closingController.guidance(),loggedIn:!!state.config,approved:!!state.approved,batch:!!state.batchId,review:!!state.review,firstReview:!!state.firstReview,returnScope:!!state.returnScope,reviewErrors:!!state.review?.errors?.length,analysis:!!state.analysis,monthEnd:!!state.monthEndWorkbook,summaryBusy:!!state.summaryActionBusy,canApprove:!!state.config?.permissions?.canApprove,
       activityEnabled:!!elements.activityEnabled.checked,activityBusy:!!registry.busy,activityAvailable:!!registry.available,activityDirty:!!registry.dirty,activitySelected:!!registry.selected,canManageActivities:!!registry.canWrite,activityReason:!!get('#activity-registry-reason')?.value.trim(),activityValid,
       transferBusy:!!state.transferActionBusy,transferSyncing:!!state.transferPeriodSyncing,transferError:!!state.transferPeriodError,transferAvailable:!!transferAnalysis()?.appliedRules?.activityDemand && transferAnalysis().appliedRules.activityDemand.enabled!==false && transferAnalysis().appliedRules.activityDemand.method==='monthly-target',transferDraft:!!state.transferDraft,transferDirty:!!state.transferDraftDirty,canSaveTransfer:!get('#save-transfer-activity-draft').disabled,canPublishTransfer:!get('#publish-transfer-activity').disabled,
       dates:!!(elements.month.value&&elements.orderDate.value),master:!!(state.masterFile||state.masterWorkbook),inventory:!!state.inventoryFile,pending:!!state.pendingFiles.length,transfer:!!state.transferFile,sales:!!state.salesFiles.length,analyzeReady:!elements.analyze.disabled,importProgress:state.importProgress,fileCount:[state.inventoryFile,state.pendingFiles.length>0,state.transferFile,state.salesFiles.length>0].filter(Boolean).length};

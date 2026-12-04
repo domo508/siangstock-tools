@@ -1309,3 +1309,7 @@ body.history-readonly .stage-two, body.history-readonly #workflow-operations[ine
 body.cross-month-resume .stage-three,body.cross-month-resume .stage-two-results{opacity:1}
 
 .cross-month-origin{font-weight:700;color:var(--ink,#17324d);overflow-wrap:anywhere}.cross-month-more{min-width:0}.cross-month-more>summary{cursor:pointer;padding:12px;color:var(--brand,#176b87);font-weight:700;border:1px solid #d8e4e8;border-radius:10px}.cross-month-more>summary:focus-visible{outline:3px solid #176b87;outline-offset:3px}.cross-month-more>.resume-draft-item{margin-top:12px}
+
+.forecast-prerequisite { margin:18px 0; padding:14px; border:1px solid #d8e4e8; border-radius:12px; background:#eef6f8; overflow-wrap:anywhere; }
+.forecast-prerequisite p { margin:0 0 10px; line-height:1.6; }
+.forecast-prerequisite button { max-width:100%; white-space:normal; }

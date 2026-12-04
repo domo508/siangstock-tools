@@ -3,9 +3,10 @@
   'use strict';
   const step=(title,hint,target,busy=false)=>({title,hint,target,busy});
   const resumed=s=>s.approved||s.batch||s.review||s.firstReview||s.returnScope;
-  const forecastNeeded=s=>s.monthStart&&(!s.forecastSaved||s.forecastDirty);
+  const forecastNeeded=s=>(!s.forecastSaved||s.forecastDirty);
   function forecastStep(s){
     if(s.historyMode)return step('歷史業績預估僅供查看','舊月份快照不可改寫；若要重新規劃，請切換目前可操作月份。','#history-mode-banner');
+    if(s.forecastError)return step('先重新讀取公司業績預估','公司預估版本或讀取結果尚未確認；請保留本頁及本機暫存，重新讀取後比對，再建立新母批次。','#forecast-reload');
     if(!s.canManageBudget)return step('先由有權限同仁完成本月業績預估','請確認本月各通路／門市預估及公司共用快照；目前帳號只能查看，請由可管理月份額度的同仁填寫並儲存。','#channel-forecast-title');
     if(!s.forecastComplete)return step('第一步：填寫本月業績預估','請先填各公司、通路／門市的整月預估營收；上月沿用的空白金額仍需填寫，無營收請明確填0，重複通路須合併。','#channel-forecast-title');
     return step('下一步：儲存本月業績預估與額度','預估已填妥，請核對通路金額及可採購額度，再按「儲存本月額度」；儲存成功後才會引導準備採購來源。','#save-budget-button');
@@ -67,7 +68,7 @@
     if(s.context==='budget')return {message:'目前步驟：整月業績預估與可採購額度（保存成功才算完成）'};
     if(resumed(s))return {message:'接續既有批次：使用已保存的採購與覆核資料，不需重新匯入四類來源'};
     if(s.analysis||s.monthEnd)return {message:'本批分析已完成，正在處理結果與後續作業'};
-    if(forecastNeeded(s))return {message:'月初採購先確認本月業績預估及保存額度，再準備來源檔案'};
+    if(forecastNeeded(s))return {message:'新建母批次先確認本月業績預估及保存額度，再準備來源檔案'};
     if(s.importProgress&&!s.importProgress.stopped)return {...s.importProgress,message:`必要檔案：已讀取 ${s.importProgress.current}／${s.importProgress.total} 份（不含後續計算）`};
     return {current:s.fileCount,total:4,message:`新建採購來源：已選妥 ${s.fileCount}／4 類（選檔完成不代表解析完成）`};
   }
