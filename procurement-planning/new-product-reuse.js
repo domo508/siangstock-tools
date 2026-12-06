@@ -54,6 +54,8 @@
         const needed = missing(d, requested), now = day(today);
         if (!needed.length) return [];
         if (!master?.bySku) throw new Error('請先讀取最新商品主檔，核對母批次尚無的新品。');
+        if (data && Object.prototype.hasOwnProperty.call(data,'mode') && !['zero','quantities'].includes(data.mode))
+            throw new Error('請先選擇「已核對庫存及ERP未交均為0」或「有庫存或ERP未交，展開逐項填量」；尚未採用數量。');
         if (data?.confirmed !== true || !String(data.source || '').trim() || String(data.source).length > 200)
             throw new Error('請補填ERP核對來源，並勾選已核對庫存與全部已下單未交量；未填不能當0。');
         for (const [key, parentKey, label] of [['inventoryDate','inventoryDate','庫存'],['pendingDate','pendingDate','採購未交']]) {
@@ -63,6 +65,8 @@
         }
         if (!Array.isArray(data.rows) || data.rows.length !== needed.length || new Set(data.rows.map(r=>r.sku)).size !== needed.length || data.rows.some(r=>!needed.some(n=>n.sku===r.sku)))
             throw new Error('新品補充品號與名單不符；請重新核對，不能覆蓋母批次既有品項。');
+        if(data.mode==='zero' && data.rows.some(r=>r.inventoryQty!==0||r.pendingQty!==0))
+            throw new Error('均為0確認與本次數量不一致；請重新核對，不會自動把數量改0。');
         return needed.map(item => {
             const record = master.bySku.get(item.sku), row = data.rows.find(r=>r.sku===item.sku);
             if (!record) throw new Error(`${item.sku}不在最新商品主檔，請先更新商品主檔。`);
@@ -74,7 +78,7 @@
                     throw new Error(`${item.sku}的${label}需明確填寫非負數；沒有請填0，缺值不能當0。`);
                 quantities[key] = Number(value);
             }
-            return {...structuredClone(record),...quantities,forecastDailyQty:0,recent12Qty:0,storeDailyByCode:{},newProductSupplement:{inventoryDate:data.inventoryDate,pendingDate:data.pendingDate,source:String(data.source).trim(),confirmedBy:account,confirmedAt:new Date().toISOString()}};
+            return {...structuredClone(record),...quantities,forecastDailyQty:0,recent12Qty:0,storeDailyByCode:{},newProductSupplement:{inventoryDate:data.inventoryDate,pendingDate:data.pendingDate,source:String(data.source).trim(),confirmedBy:account,confirmedAt:new Date().toISOString(),...(data.mode?{confirmationMode:data.mode}:{})}};
         });
     }
     function inputs(d, requested, master, supplemental = []) {
@@ -96,8 +100,9 @@
     function conflicts(batches, requested, cutoff, parentId) { const skus = new Set(requested.map(r => r.sku)); return batches.filter(b => b.status !== 'revoked').flatMap(b => (b.processed_items || []).filter(r => skus.has(r.sku) && Number(r.approved_quantity) > 0 && (b.parent_batch_id === parentId || b.workflow_type === 'new_product' || String(b.created_at || '').slice(0, 10) >= cutoff)).map(r => ({ sku: r.sku, batchId: b.id }))); }
     function appendEvidence(workbook,XLSX,origin) {
         if (!origin?.supplements?.length) return;
-        const rows=[['新品補充依據（僅供核對，不是採購數量回匯欄）'],['原母批次',origin.id],['同類需求沿用原母批次；以下新增品號使用人工核對的庫存及ERP已下單未交量，並非即時ERP同步。'],['品號','可用公司庫存','庫存截止日','ERP已下單未交量','未交截止日','核對來源','核對帳號','核對時間（UTC）'],...origin.supplements.map(r=>[r.sku,r.inventoryQty,r.inventoryDate,r.pendingQty,r.pendingDate,r.source,r.confirmedBy,r.confirmedAt])];
-        const sheet=XLSX.utils.aoa_to_sheet(rows);sheet['!cols']=[{wch:20},{wch:18},{wch:16},{wch:22},{wch:16},{wch:42},{wch:40},{wch:28}];
+        const choice=origin.supplements.some(r=>['zero','quantities'].includes(r.confirmationMode));
+        const rows=[['新品補充依據（僅供核對，不是採購數量回匯欄）'],['原母批次',origin.id],['同類需求沿用原母批次；以下新增品號使用人工核對的庫存及ERP已下單未交量，並非即時ERP同步。'],['品號','可用公司庫存','庫存截止日','ERP已下單未交量','未交截止日','核對來源','核對帳號','核對時間（UTC）',...(choice?['數量核對方式']:[])],...origin.supplements.map(r=>[r.sku,r.inventoryQty,r.inventoryDate,r.pendingQty,r.pendingDate,r.source,r.confirmedBy,r.confirmedAt,...(choice?[r.confirmationMode==='zero'?'已核對庫存及ERP未交均為0':r.confirmationMode==='quantities'?'逐項填量核對':'既有人工核對']:[])])];
+        const sheet=XLSX.utils.aoa_to_sheet(rows);sheet['!cols']=[{wch:20},{wch:18},{wch:16},{wch:22},{wch:16},{wch:42},{wch:40},{wch:28},...(choice?[{wch:32}]:[])];
         XLSX.utils.book_append_sheet(workbook,sheet,'04_新品補充依據');
     }
     root.NewProductReuse = Object.freeze({ maxAgeDays, parent, newest, assess, missing, supplement, inputs, conflicts, appendEvidence });

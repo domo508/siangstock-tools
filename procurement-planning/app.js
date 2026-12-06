@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261204-procurement-auto-parent-r1";
+  const APP_VERSION = "20261207-procurement-new-product-zero-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -378,7 +378,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261204-procurement-auto-parent-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261207-procurement-new-product-zero-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -1228,7 +1228,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261204-procurement-auto-parent-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261207-procurement-new-product-zero-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -3635,23 +3635,31 @@
       newProductStatus(`${source.kind}母批次 ${source.snapshot.id}；${Object.entries(check.dates).map(([k,v])=>`${k}截至${v}`).join('、')}。${check.ready?'可沿用；建立時再核對商品主檔與新品清單。':check.issues.join('；')}`,!check.ready);
     }catch(error){newProductStatus(error.message,true);}finally{state.newProductBusy=false;updateSpecialWorkflowReady();}
   }
+  function newProductSupplementRows(){return [...get('#new-product-supplement-rows').children].map(row=>({sku:row.dataset.sku,inventoryQty:row.querySelector('[data-quantity="inventoryQty"]').value,pendingQty:row.querySelector('[data-quantity="pendingQty"]').value}));}
   function newProductSupplementData(){
-    return {inventoryDate:get('#new-product-stock-date').value,pendingDate:get('#new-product-pending-date').value,source:get('#new-product-supplement-source').value,confirmed:get('#new-product-supplement-confirm').checked,rows:[...get('#new-product-supplement-rows').children].map(row=>({sku:row.dataset.sku,inventoryQty:row.querySelector('[data-quantity="inventoryQty"]').value,pendingQty:row.querySelector('[data-quantity="pendingQty"]').value}))};
+    const mode=get('#new-product-balance-zero').checked?'zero':get('#new-product-balance-quantities').checked?'quantities':'';
+    return {mode,inventoryDate:get('#new-product-stock-date').value,pendingDate:get('#new-product-pending-date').value,source:get('#new-product-supplement-source').value,confirmed:mode==='zero'||(mode==='quantities'&&get('#new-product-supplement-confirm').checked),rows:newProductSupplementRows().map(row=>mode==='zero'?{sku:row.sku,inventoryQty:0,pendingQty:0}:row)};
   }
+  function renderNewProductSupplementChoice(){
+    const zero=get('#new-product-balance-zero').checked,quantities=get('#new-product-balance-quantities').checked;
+    get('#new-product-supplement-rows').hidden=!quantities;get('#new-product-quantity-confirm').hidden=!quantities;
+    get('#new-product-balance-status').textContent=zero?'已明確確認：上述新品的庫存與ERP已下單未交量均採用0件。原填量保留但本次不採用。':quantities?'請逐項填寫實際數量，沒有請明確填0，再勾選核對確認；空白不能當0。':'請先核對後選擇，尚未採用任何數量。';
+  }
+  function resetNewProductSupplementChoice(){get('#new-product-balance-zero').checked=false;get('#new-product-balance-quantities').checked=false;get('#new-product-supplement-confirm').checked=false;renderNewProductSupplementChoice();}
   function prepareNewProductSupplement(source,master,requested,file){
     const needed=globalThis.NewProductReuse.missing(source.snapshot,requested),section=get('#new-product-supplement');
     if(!needed.length){section.hidden=true;state.newProductSupplementContext=null;return [];}
     for(const item of needed)if(!master.master?.bySku.has(item.sku))throw new Error(`${item.sku}不在最新商品主檔；請先更新主檔，不會猜測新品資料。`);
     const key=source.fingerprint+'|'+master.proof.sha256+'|'+JSON.stringify(requested),previous=state.newProductSupplementContext;
     if(!previous||previous.key!==key||previous.file!==file){
-      const old=newProductSupplementData(),values=new Map(old.rows.map(r=>[r.sku,r]));
+      const values=new Map(newProductSupplementRows().map(r=>[r.sku,r]));
       const fragment=document.createDocumentFragment();
       for(const item of needed){const row=document.createElement('div');row.className='new-product-supplement-row';row.dataset.sku=item.sku;const name=document.createElement('strong');name.textContent=`${item.sku}・${master.master.bySku.get(item.sku).name}`;row.append(name);
         for(const [field,label] of [['inventoryQty','可用公司庫存'],['pendingQty','ERP已下單未交量']]){const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type='text';input.inputMode='decimal';input.dataset.quantity=field;input.setAttribute('aria-label',`${item.sku} ${label}`);input.placeholder='必填；沒有請填0';input.value=values.get(item.sku)?.[field]??'';wrap.append(input);row.append(wrap);}fragment.append(row);}
-      get('#new-product-supplement-rows').replaceChildren(fragment);get('#new-product-supplement-confirm').checked=false;
+      get('#new-product-supplement-rows').replaceChildren(fragment);get('#new-product-supplement-items').textContent=`本次需核對${needed.length}個新品：${needed.map(r=>`${r.sku}・${master.master.bySku.get(r.sku).name}`).join('、')}。`;resetNewProductSupplementChoice();
       for(const id of ['#new-product-stock-date','#new-product-pending-date']){get(id).min=source.snapshot.controls[id.includes('stock')?'inventoryDate':'pendingDate'];get(id).max=today();}
       state.newProductSupplementContext={key,file};section.hidden=false;
-      throw new Error(`已從最新主檔找到${needed.length}個母批次尚無的新品。請在本卡片補齊庫存、ERP已下單未交量及截止日，核對後再按建立；不需重跑整批。`);
+      throw new Error(`已從最新主檔找到${needed.length}個母批次尚無的新品。請先填截止日及核對來源，再選「已核對庫存及ERP未交均為0」或展開填量，確認後再按建立；不需重跑整批。`);
     }
     section.hidden=false;
     return globalThis.NewProductReuse.supplement(source.snapshot,requested,master.master,newProductSupplementData(),today(),state.config.email);
@@ -4297,7 +4305,7 @@
   }
   elements.newProductFile.addEventListener("change",()=>{state.newProductFile=elements.newProductFile.files[0]||null;get('#new-product-supplement').hidden=true;get('#new-product-file-name').textContent=state.newProductFile?`已選擇：${state.newProductFile.name}`:'尚未選擇新品名單';newProductStatus(state.newProductFile?'已選好名單，可直接建立；會先核對最近母批次、日期與商品主檔。':'請選擇新品名單。');updateSpecialWorkflowReady();});
   get('#new-product-load-parent').addEventListener('click',loadNewProductParent);
-  get('#new-product-supplement').addEventListener('input',event=>{if(event.target.id!=='new-product-supplement-confirm')get('#new-product-supplement-confirm').checked=false;});
+  get('#new-product-supplement').addEventListener('input',event=>{if(event.target.id!=='new-product-supplement-confirm'){get('#new-product-supplement-confirm').checked=false;if(event.target.name!=='new-product-balance-mode')get('#new-product-balance-zero').checked=false;renderNewProductSupplementChoice();}});
   elements.manualDraftFiles.addEventListener("change", () => { state.manualDraftFiles = [...elements.manualDraftFiles.files]; updateSpecialWorkflowReady(); });
   elements.postedOrderFiles.addEventListener("change", () => {
     state.postedOrderFiles = [...elements.postedOrderFiles.files];
@@ -4514,6 +4522,7 @@
     getRulesVersion: () => state.procurementRulesVersion,
     getMasterHash: () => state.sourceMetadata?.master?.sha256 || ""
   });
+  resetNewProductSupplementChoice();
   setInitialDates(); renderCalculationMaster(); renderChannels(); renderBudget(); renderModelStatus(); updateModelControls(); updateReadyState(); checkRuntimeVersion(); hydrateCachedModel(); hydrateWorkflowDrafts(); loadConfig();
 
   // Guide snapshots contain readiness only; no quantities, amounts or source contents.
