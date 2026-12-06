@@ -1,3 +1,13 @@
+## 2026-12-07 第三區採購卡片CIS重整（本機完成，待部署）
+
+使用者本輪授權重新設計第三區，未授權發布。工作區.local-context/work/procurement-release-20261202、分支codex/procurement-stage-three-cis-20261207，基於正式5fcaacc；本輪未commit、push或部署。正式仍為新品完整母批次parent-r2（API96e2a458-1038-459a-b6ee-68d495048dfa／Static1673688e-e7ab-4305-9d38-c3790939b16d）。
+
+版面改為上方全寬新品主卡（左用途、必要欄位、操作順序與可收合條件；右選檔、母批次核對、狀態及建立），下方臨時追加與ERP補登兩張等寬同結構卡片。門市不足維持整列收合卡。更新主檔與匯入四檔採次要文字連結，建立新品為主要按鈕；缺號訊息完整換行，保留原狀態元件與就地錯誤。手機轉單欄並保留觸控與鍵盤焦點。
+
+候選主採購20261207-procurement-stage-three-cis-r1、首頁20261207-stage-three-cis-entry-r1、資產與入口本機同步。完整120份1760項及型別檢查通過；隔離1280／390／320px、初始／選檔／成功／缺號、鍵盤收合說明及導航零業務寫入通過。正式函式及實際Excel新品30件下載重讀、原量回匯、核准請求與ERP守恆；同清單重開、跨月續作、最新本機／共用及混合缺號阻擋保持，原ERP草稿保持。app.js僅版本字串變更、core.js未變，原計算與完成批次未改。
+
+私有預覽與驗收.local-context/verification/20261207-stage-three-cis/；正式新舊頁、台帳前後與平台設定驗收待獲部署授權後執行，不把本機結果當正式發布。
+
 ## 2026-12-07 新品採用完整母批次、移除人工補充已正式部署
 
 本輪取代前述零量確認／逐項補充流程。功能1c2b1a2已推正式feature/company-tools-static-site；API 96e2a458-1038-459a-b6ee-68d495048dfa、Static 1673688e-e7ab-4305-9d38-c3790939b16d均100%。主採購20261207-procurement-new-product-parent-r2、首頁20261207-new-product-parent-entry-r2、執行／版本資訊／HTML資產與跨工具入口同步。15項服務綁定及執行設定逐項相同，未改資料表、DNS、安全權限、Google授權或core.js。靜態6805檔SHA256 575609e0ed6e25f8969fec9fa12bd1aabb82bd263833c9ea64b19050f1ec5eaa。

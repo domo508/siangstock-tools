@@ -491,17 +491,39 @@
   min-height: 46px;
   background: #f7fafb;
 }
-.workflow-choice-card-direct {
+.workflow-choice-card-new {
   grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) minmax(310px, .72fr);
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
   grid-template-rows: auto;
-  align-items: center;
+  gap: 28px;
+  border-color: #aacbd4;
+  background: linear-gradient(120deg, #f2f8fa, #fff 55%);
+}
+.workflow-choice-card-new > .workflow-choice-actions {
+  padding-left: 26px;
+  border-left: 1px solid var(--line);
+  align-content: start;
+}
+.workflow-choice-card-direct {
   border-color: #b9ddd1;
   background: linear-gradient(135deg, #fff, #f4faf7);
 }
-.workflow-choice-card-direct .workflow-choice-content { max-width: 700px; }
 .direct-actions { grid-template-columns: 1fr; }
-.direct-actions .workflow-create-button { grid-column: auto; }
+.workflow-source-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.workflow-source-actions > button { flex: 1 1 220px; }
+.workflow-source-link { color: var(--blue); font-size: .85rem; font-weight: 700; padding: 10px 0; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.workflow-source-link:focus-visible,.workflow-choice-help summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+.workflow-mini-steps { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; counter-reset: workflow-step; }
+.workflow-mini-steps li { display: flex; align-items: center; gap: 10px; font-size: .88rem; color: var(--navy); }
+.workflow-mini-steps li::before { counter-increment: workflow-step; content: counter(workflow-step); display: inline-grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: #e0eef2; color: var(--blue); font-weight: 800; }
+.workflow-choice-help { margin-top: 18px; font-size: .85rem; }
+.workflow-choice-help summary { cursor: pointer; color: var(--blue); font-weight: 700; padding: 6px 0; }
+.workflow-choice-card #new-product-file-name { margin: 0; font-size: .82rem; }
+.workflow-choice-card #new-product-reuse-status { margin: 2px 0; padding: 12px 14px; border: 1px solid #d9e7ed; border-radius: 12px; background: #f2f7f9; color: var(--navy); }
+.workflow-choice-card #new-product-reuse-status.error { color: #963c31; border-color: #e7b8b0; background: #fff3f0; }
+.workflow-choice-card .workflow-create-button { min-height: 48px; }
+.workflow-choice-card-new .workflow-create-button:not(:disabled) { color: #fff; border-color: var(--navy); background: var(--navy); }
+.workflow-choice-card-new .workflow-create-button:not(:disabled):hover { background: var(--blue); border-color: var(--blue); }
 .special-workflow-status {
   display: flex;
   align-items: flex-start;
@@ -973,7 +995,7 @@ body.history-readonly .stage-two, body.history-readonly #workflow-operations[ine
   .supplier-filter-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .source-progress { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .budget-grid .budget-source-field { grid-column: span 2; }
-  .workflow-choice-card-direct { grid-template-columns: 1fr; }
+
   .reason-batch-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -993,7 +1015,8 @@ body.history-readonly .stage-two, body.history-readonly #workflow-operations[ine
   .activity-method-panel { grid-template-columns: 1fr; }
   .activity-methods { display: grid; }
   .special-workflow-grid { grid-template-columns: 1fr; }
-  .workflow-choice-card-direct { grid-column: auto; }
+  .workflow-choice-card-new { grid-column: auto; grid-template-columns: 1fr; gap: 20px; }
+  .workflow-choice-card-new > .workflow-choice-actions { padding-left: 0; padding-top: 20px; border-left: 0; border-top: 1px solid var(--line); }
 }
 
 @media (max-width: 620px) {
@@ -1001,6 +1024,8 @@ body.history-readonly .stage-two, body.history-readonly #workflow-operations[ine
   .workflow-choice-card { padding: 18px; }
   .workflow-choice-actions { grid-template-columns: 1fr; }
   .workflow-create-button { grid-column: auto; }
+  .workflow-source-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .workflow-source-link { padding: 12px 0; text-align: center; }
   .google-auth-priority { display: grid; }
   .google-auth-priority .primary-button { width: 100%; }
   .planning-context,
@@ -1314,7 +1339,7 @@ body.cross-month-resume .stage-three,body.cross-month-resume .stage-two-results{
 .forecast-prerequisite p { margin:0 0 10px; line-height:1.6; }
 .forecast-prerequisite button { max-width:100%; white-space:normal; }
 
-#new-product-file-name,#new-product-load-parent,#new-product-reuse-status { grid-column:1/-1; max-width:100%; overflow-wrap:anywhere; }
+#new-product-file-name,#new-product-reuse-status { grid-column:1/-1; max-width:100%; overflow-wrap:anywhere; }
 #new-product-reuse-status { margin:6px 0; font-size:.9rem; line-height:1.65; }
 
 
