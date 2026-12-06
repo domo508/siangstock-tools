@@ -17,7 +17,7 @@
     if(s.parentPublishFailed&&s.context==='sources')return step('母批次尚未確認共用成功','本機結果保留；先重試共用發布，不需重新計算。','#retry-parent-publication');
     if(s.context==='new-product'){
       if(s.newProductBusy)return step('正在核對母批次與新品資料','請等待本次來源與版本核對，不會改寫原母批次。','#new-product-reuse-status',true);
-      if(s.newProductSupplement)return step('補齊新品庫存與未交資料','只需核對新增品號；填寫日期與來源後，選擇已核對均為0或展開填量，沒有預選，空白不能當0。','#new-product-supplement');
+      if(s.newProductMissing)return step('更新資料並重新產生母批次','新品名單有品號不在最新母批次；請更新商品主檔、重匯庫存／採購／調撥／銷售四檔，再按產生採購建議，完成後返回建立新品子批次。','#manual-source-title');
       if(s.newProductChild)return step('新品子批次已建立','請下載這份新品子批次的審核表，再依原流程回匯。','#download-button');
       if(!s.newProductFile)return step('選擇新品首批名單','可以沿用最近母批次，不必先重匯四檔；選檔後會顯示檔名。','#new-product-file');
       return step('核對母批次並建立新品子批次','按建立會核對來源、日期及最新商品主檔；若資料不足，依卡片列出的項目補資料。','#new-product-button');

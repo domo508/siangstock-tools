@@ -1,5 +1,5 @@
 "use strict";
-importScripts("../inventory/assets/xlsx.full.min.js", "core.js?v=20261207-procurement-new-product-zero-r1", "activity-planning.js?v=20261207-procurement-new-product-zero-r1");
+importScripts("../inventory/assets/xlsx.full.min.js", "core.js?v=20261207-procurement-new-product-parent-r2", "activity-planning.js?v=20261207-procurement-new-product-parent-r2");
 let builder = null;
 self.onmessage = (event) => {
   const message = event.data || {};
