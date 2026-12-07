@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261207-transfer-occupied-auto-r1";
+  const APP_VERSION = "20261207-transfer-upload-cis-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -2150,6 +2150,7 @@
     if(document.activeElement?.closest('#new-candidate-panel'))return S('確認下採前新品候選','先更新候選，再勾選確認待上市或一般商品；不建立採購單與首配量。','#new-candidate-summary');
     if (!state.files.master || !state.files.marketing) return S('下一步：取得兩項固定來源', '完成公司 Google 授權再自動取得；也可依原流程手動備援。', '#fixed-source-title');
     for(const id of ['inventory-file','sales-files','transfer-file']) if (!$(id).files.length) return S('下一步：備妥本次必要資料', '請依卡片說明提供最新庫存、近12週銷售及期間調撥單。', '#'+id);
+    if(state.occupiedUI.hasIssues()) return S('下一步：處理佔用異常','正常資料已自動判讀；在佔用卡片按查看異常，只需處理列出的例外。','#occupied-read');
     if(!state.occupiedUI.ready()) return S('下一步：產生本週調撥建議','佔用將隨計算自動檢查；只有例外才需處理，不必逐筆確認。','#calculate-button');
     return S('下一步：產生本週調撥建議', '確認門市、模式及日期後，再按原本的產生建議按鈕。', '#calculate-button');
   }});

@@ -526,3 +526,22 @@ html, body { max-width: 100%; overflow-x: clip; }
 
 /* Keep the card’s current live status; avoid stale duplicated shared feedback. */
 .occupied-panel .company-operation-feedback { display:none; }
+
+/* Weekly reports share one compact row; exception details stay outside the grid. */
+.weekly-transfer-sources { grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; }
+.weekly-transfer-sources .upload-card { min-width:0; display:flex; flex-direction:column; align-items:stretch; }
+.weekly-transfer-sources .upload-card h3 { margin-top:0; }
+.weekly-transfer-sources .file-button { margin-top:auto; }
+.weekly-transfer-sources p,.weekly-transfer-sources button { overflow-wrap:anywhere; white-space:normal; }
+.weekly-transfer-sources .file-name { margin-bottom:0; }
+.occupied-upload .status-line { font-size:.88rem; line-height:1.6; margin:.65rem 0 0; }
+.occupied-upload .status-line.error { color:#a44235; }
+.occupied-upload button { margin-top:.65rem; }
+.occupied-upload [hidden],.occupied-panel[hidden] { display:none!important; }
+.occupied-help { margin:0 0 1rem; color:var(--muted); font-size:.9rem; }
+.occupied-help summary { min-height:44px; padding:.6rem 0; cursor:pointer; color:#176b87; font-weight:700; }
+.occupied-help p { overflow-wrap:anywhere; line-height:1.65; }
+@media(max-width:1100px) { .weekly-transfer-sources { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:650px) { .fixed-transfer-sources,.weekly-transfer-sources { grid-template-columns:minmax(0,1fr); } }
+
+.occupied-upload .company-operation-feedback { display:none; }

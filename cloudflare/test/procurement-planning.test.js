@@ -2675,7 +2675,7 @@ describe("採購規劃前台與入口", () => {
     expect(toolHtml.indexOf('id="source-title"')).toBeLessThan(toolHtml.indexOf('id="workflow-title"'));
     expect(toolHtml).toContain('id="budget-details"');
     expect(toolHtml).toContain('id="supplier-filter-list"');
-    expect(toolHtml).toContain('rules-admin/?deploy=20261207-transfer-occupied-auto-r1#supplier-display');
+    expect(toolHtml).toContain('rules-admin/?deploy=20261207-transfer-upload-cis-r1#supplier-display');
     expect(toolHtml).toContain("管理顯示供應商");
     expect(toolHtml).toContain("勾選後下載本批報表");
     expect(toolHtml).toContain("分批審核與開單");

@@ -4,12 +4,14 @@ function mount(options){
  const $=id=>document.getElementById(id),C=global.OccupiedInventory,escape=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
  let audit=null,confirmed=null,decisions={},epoch=0,busy=false,page=0;const selected=new Set();
  const contextKey=()=>JSON.stringify(options.contextKey());
- let signature='';
+ let signature='',readFailed=false,expanded=false,manualFinished=false;
  const decided=r=>!!r.automaticDecision||(['reserve','ignore'].includes(decisions[r.id]?.action)&&!!decisions[r.id]?.reason?.trim());
- function status(text,error=false){$('occupied-status').textContent=text;$('occupied-status').classList.toggle('error',error);}
- function invalidate(){epoch++;audit=null;confirmed=null;decisions={};selected.clear();signature='';render();options.invalidateCalculation();status('來源或條件已變更；按產生本週調撥建議時會自動檢查佔用，原有公司批次不變。');}
+ function status(text,error=false){const pending=audit?.rows.filter(r=>r.mode==='review'&&!decided(r)).length||0;$('occupied-status').textContent=confirmed&&!error?(manualFinished?'異常處理完成，可繼續產生建議。':'已自動處理，無需另外確認。'):audit&&!error?(pending?`有${pending}列異常待處理。`:'異常決策已填妥，請完成處理。'):text;$('occupied-status').classList.toggle('error',error);$('occupied-detail-status').textContent=text;}
+ function invalidate(){epoch++;audit=null;confirmed=null;decisions={};selected.clear();signature='';readFailed=false;expanded=false;manualFinished=false;render();options.invalidateCalculation();status('產生建議時自動檢查，無需另外確認。');}
  function render(){
-  $('occupied-read').disabled=busy;
+  const issues=!!audit&&!confirmed;
+  $('occupied-read').disabled=busy;$('occupied-read').hidden=busy||(!readFailed&&!issues);$('occupied-read').textContent=readFailed?'重新檢查佔用':expanded?'收合異常明細':'查看並處理異常';$('occupied-read').setAttribute('aria-expanded',String(issues&&expanded));
+  $('occupied-exceptions').hidden=!issues||!expanded;
   $('occupied-review').hidden=!audit||!!confirmed;
   $('occupied-confirm').disabled=busy||!audit;$('occupied-confirm').hidden=!!confirmed||!audit;
   if(!audit)return;
@@ -22,13 +24,13 @@ function mount(options){
  }
  async function readReport(file){
   if(typeof Worker!=='function')throw Error('瀏覽器不支援背景讀檔，請使用最新版Chrome或Edge。');
-  const worker=new Worker('../procurement-planning/occupied-reader-worker.js?v=20261207-transfer-occupied-auto-r1');
+  const worker=new Worker('../procurement-planning/occupied-reader-worker.js?v=20261207-transfer-upload-cis-r1');
   return new Promise((resolve,reject)=>{const end=()=>{clearTimeout(timer);worker.terminate();};const timer=setTimeout(()=>{end();reject(Error('佔用明細讀取逾時，請確認檔案並重新核對。'));},180000);
    worker.onmessage=e=>{if(e.data.progress){status(`正在背景讀取佔用明細，已檢查${Number(e.data.progress).toLocaleString()}列…原檔不會上傳。`);return;}end();e.data.ok?resolve(e.data.report):reject(Error(e.data.message));};worker.onerror=()=>{end();reject(Error('佔用讀檔元件載入失敗，請重新整理最新版後再試。'));};worker.postMessage({file});
   });
  }
  async function prepare(){
-  if(busy)return;const token=++epoch,key=contextKey();busy=true;confirmed=null;audit=null;decisions={};selected.clear();render();options.invalidateCalculation();
+  if(busy)return;const token=++epoch,key=contextKey();busy=true;readFailed=false;expanded=false;manualFinished=false;confirmed=null;audit=null;decisions={};selected.clear();render();options.invalidateCalculation();
   status('正在核對庫存、調撥與佔用來源，不會建立或儲存批次…');
   try{
    if(!await options.checkVersion())throw Error('版本尚未確認，請查看上方提示。');
@@ -38,7 +40,7 @@ function mount(options){
    if(key!==contextKey())throw Error('核對期間來源／日期／門市已變更，請重新核對。');
    audit=C.automatic(report,context.transfer,{snapshotDate:options.proposalDate(),proposalDate:options.proposalDate(),stores:options.stores()});signature=key;page=0;
    if(!audit.pending){confirmed=C.confirm(audit,decisions);status(`佔用已自動處理：保留${confirmed.counts.adopted}列、略過${confirmed.counts.ignored}列、調撥已計入${confirmed.counts.transfer}列。未列出的本次倉別視為零佔用${audit.zeroWarehouses.length?'（'+audit.zeroWarehouses.join('、')+'）':''}；無需另行確認。`);}else status(`佔用檢查完成，只有${audit.pending}列異常需處理；正常資料已自動判讀，未列出的本次倉別視為零佔用。`);
-  }catch(e){if(token===epoch)status(`佔用核對未完成：${e.message}`,true);}finally{busy=false;render();if(token===epoch)options.onReady();}
+  }catch(e){if(token===epoch){readFailed=true;status(`佔用讀取未完成：${e.message}`,true);}}finally{busy=false;render();if(token===epoch)options.onReady();}
  }
  function bulk(action){
   const reason=$('occupied-bulk-reason').value.trim();if(!reason){status('請先填寫本次批次確認原因。',true);$('occupied-bulk-reason').focus();return;}
@@ -50,10 +52,10 @@ function mount(options){
  async function finish(){
   if(!audit||busy)return;
   confirmed=null;options.invalidateCalculation();
-  try{if(!await options.checkVersion())return;if(signature!==contextKey())throw Error('來源已變更，請重新核對。');confirmed=C.confirm(audit,decisions);status(`佔用核對完成：確認保留${confirmed.counts.adopted}列、不另採用${confirmed.counts.ignored}列、調撥已計入${confirmed.counts.transfer}列。下一步：由您按「產生本週調撥建議」。`);options.onReady();}
+  try{if(!await options.checkVersion())return;if(signature!==contextKey())throw Error('來源已變更，請重新核對。');confirmed=C.confirm(audit,decisions);manualFinished=true;status(`佔用核對完成：確認保留${confirmed.counts.adopted}列、不另採用${confirmed.counts.ignored}列、調撥已計入${confirmed.counts.transfer}列。下一步：由您按「產生本週調撥建議」。`);options.onReady();}
   catch(e){confirmed=null;status(`尚未完成：${e.message}`,true);}finally{render();}
  }
- $('occupied-read').addEventListener('click',prepare);$('occupied-confirm').addEventListener('click',finish);
+ $('occupied-read').addEventListener('click',()=>{if(readFailed)return prepare();if(!audit||confirmed||busy)return;expanded=!expanded;render();if(expanded){$('occupied-exceptions').scrollIntoView({block:'start',behavior:'smooth'});$('occupied-exceptions-title').focus({preventScroll:true});}});$('occupied-confirm').addEventListener('click',finish);
  $('occupied-adopt').addEventListener('click',()=>bulk('reserve'));$('occupied-ignore').addEventListener('click',()=>bulk('ignore'));
  $('occupied-select-page').addEventListener('click',()=>{for(const input of $('occupied-rows').querySelectorAll('[data-occupied-select]:not(:disabled)'))selected.add(input.dataset.occupiedSelect);render();});
  $('occupied-clear-selection').addEventListener('click',()=>{selected.clear();render();});
@@ -62,7 +64,7 @@ function mount(options){
  ['occupied-search','occupied-pending'].forEach(id=>$(id).addEventListener('input',()=>{page=0;render();}));
  $('occupied-prev').addEventListener('click',()=>{page--;render();});$('occupied-next').addEventListener('click',()=>{page++;render();});
  render();
- return {invalidate,busy:()=>busy,ready:()=>!!confirmed&&!busy&&signature===contextKey(),async ensure(){if(busy)throw Error('佔用明細正在處理，請等待完成，不需重複按下。');if(this.ready())return true;if(audit&&signature===contextKey()){if(audit.rows.some(r=>r.mode==='review'&&!decided(r)))throw Error('請先處理佔用區列出的異常，再產生調撥建議。');await finish();}else await prepare();if(!this.ready())throw Error(audit?.pending?'請先處理佔用區列出的異常，再產生調撥建議。':'佔用明細未能完成讀取，請查看佔用區原因。');return true;},basis(){if(!confirmed||signature!==contextKey()||busy)throw Error('請先完成本次佔用明細核對，缺資料不當成0。');return structuredClone(confirmed);}};
+ return {invalidate,hasIssues:()=>!!audit&&!confirmed,busy:()=>busy,ready:()=>!!confirmed&&!busy&&signature===contextKey(),async ensure(){if(busy)throw Error('佔用明細正在處理，請等待完成，不需重複按下。');if(this.ready())return true;if(audit&&signature===contextKey()){if(audit.rows.some(r=>r.mode==='review'&&!decided(r)))throw Error('請先處理佔用區列出的異常，再產生調撥建議。');await finish();}else await prepare();if(!this.ready())throw Error(audit?.pending?'請先處理佔用區列出的異常，再產生調撥建議。':'佔用明細未能完成讀取，請查看佔用區原因。');return true;},basis(){if(!confirmed||signature!==contextKey()||busy)throw Error('請先完成本次佔用明細核對，缺資料不當成0。');return structuredClone(confirmed);}};
 }
 global.StoreTransferOccupiedUI={mount};
 })(globalThis);
