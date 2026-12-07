@@ -42,9 +42,9 @@
   function validDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;}
   function review(report, transfer, options) {
     if(report?.version!==VERSION||!validDate(options.snapshotDate)||options.snapshotDate>options.proposalDate)throw Error('請確認不晚於開單日的佔用／實際庫存共同快照日。');
-    if(!options.scopeConfirmed)throw Error('請確認明細包含總倉及本次全部門市，含零佔用資料。');
+    if(!options.automatic&&!options.scopeConfirmed)throw Error('請確認明細包含總倉及本次全部門市，含零佔用資料。');
     const scope=new Set(['T00',...options.stores]);const rows=[],aliases=new Map();
-    const missing=[...scope].filter(w=>!report.warehouses.includes(w));if(missing.length)throw Error(`佔用明細缺少${missing.join('、')}倉別，請匯出完整範圍（含零佔用），不可將缺倉當成0。`);
+    const missing=[...scope].filter(w=>!report.warehouses.includes(w));if(missing.length&&!options.automatic)throw Error(`佔用明細缺少${missing.join('、')}倉別，請匯出完整範圍（含零佔用），不可將缺倉當成0。`);
     for(const r of report.records){
       const inScope=scope.has(r.warehouse),customer=['POS訂單','電商訂單'].includes(r.type),hold=r.type==='庫存凍結';
       let mode='review',reason='來源用途／狀態待確認，不自動扣除。';
@@ -64,24 +64,41 @@
     }
     // Connected aliases include POS-to-ecommerce handoffs across warehouses.
     let group=0;const seen=new Set();for(const row of rows.filter(r=>(r.customer||r.type==='庫存凍結')&&scope.has(r.warehouse))){if(seen.has(row))continue;const todo=[row],component=[];while(todo.length){const x=todo.pop();if(seen.has(x))continue;seen.add(x);component.push(x);for(const a of [x.document,x.original].filter(Boolean))for(const other of aliases.get(key(a,x.sku))||[])if(!seen.has(other))todo.push(other);}if(component.length>1){const id=`overlap-${++group}`;for(const x of component){x.duplicateGroup=id;x.reason+=' 同品號／來源訂單有多列或跨倉對應，不能重複採用；請核對實際履約倉別。';}}}
-    return {version:VERSION,snapshotDate:options.snapshotDate,stores:[...options.stores],rows,scopeConfirmed:true};
+    return {version:VERSION,snapshotDate:options.snapshotDate,stores:[...options.stores],rows,scopeConfirmed:true,automatic:options.automatic===true,zeroWarehouses:missing,dateBasis:options.automatic?'同批匯出／本次分析日':'人工確認快照日'};
   }
   function confirm(audit,decisions) {
     const reserves=new Map(),groups=new Set();let adopted=0,ignored=0,transfer=0;
     for(const row of audit.rows){
       if(row.mode==='outside')continue;
       if(row.mode==='transfer'){transfer++;continue;}
-      const d=decisions[row.id];if(!d||!['reserve','ignore'].includes(d.action)||!norm(d.reason))throw Error(`第${row.sourceRow}列 ${row.sku} 尚未確認有效性與原因。`);
+      const d=row.automaticDecision||decisions[row.id];if(!d||!['reserve','ignore'].includes(d.action)||!norm(d.reason))throw Error(`第${row.sourceRow}列 ${row.sku} 尚未確認有效性與原因。`);
       if(d.action==='ignore'){ignored++;continue;}
       if(!row.canReserve)throw Error(`第${row.sourceRow}列不能直接採用，請修正來源或確認不採用。`);
       if(row.duplicateGroup){if(groups.has(row.duplicateGroup))throw Error(`${row.sku} 同來源訂單有重複採用，請保留實際履約來源，其餘不採用。`);groups.add(row.duplicateGroup);}
       const k=key(row.warehouse,row.sku);reserves.set(k,(reserves.get(k)||0)+row.quantity);adopted++;
     }
-    return {version:VERSION,snapshotDate:audit.snapshotDate,stores:audit.stores,reservations:[...reserves].map(([k,quantity])=>{const [warehouseCode,sku]=k.split('|');return{warehouseCode,sku,quantity};}),counts:{adopted,ignored,transfer}};
+    return {version:VERSION,snapshotDate:audit.snapshotDate,stores:audit.stores,reservations:[...reserves].map(([k,quantity])=>{const [warehouseCode,sku]=k.split('|');return{warehouseCode,sku,quantity};}),counts:{adopted,ignored,transfer},...(audit.automatic?{policy:'automatic-current-erp-v1',zeroWarehouses:audit.zeroWarehouses,dateBasis:audit.dateBasis,automaticRows:audit.rows.filter(r=>r.automaticDecision).length}: {})};
+  }
+  function automatic(report,transfer,options){
+    const audit=review(report,transfer,{...options,automatic:true});
+    const fingerprint=r=>JSON.stringify([r.warehouse,r.sku,r.quantity,r.type,r.document,r.original,r.added,r.color,r.size,r.barcode]);
+    const components=new Map();for(const row of audit.rows)if(row.duplicateGroup){if(!components.has(row.duplicateGroup))components.set(row.duplicateGroup,[]);components.get(row.duplicateGroup).push(row);}
+    for(const row of audit.rows){
+      if(row.mode!=='review')continue;
+      const group=row.duplicateGroup?components.get(row.duplicateGroup):null;
+      if(group){
+        // Only byte-equivalent transaction facts can be safely collapsed.
+        if(!group.every(x=>x.canReserve&&fingerprint(x)===fingerprint(group[0])))continue;
+        if(row!==group[0]){row.automaticDecision={action:'ignore',reason:'同倉／同單據及全部明細欄位完全一致，重複列不再扣除。'};continue;}
+      }
+      if(row.canReserve)row.automaticDecision={action:'reserve',reason:row.type==='庫存凍結'?'ERP目前庫存凍結，自動保留不可用數量。':'ERP目前有效客訂佔用，自動保留未交付數量。'};
+    }
+    audit.pending=audit.rows.filter(r=>r.mode==='review'&&!r.automaticDecision).length;
+    return audit;
   }
   function validateBasis(basis,stores,proposalDate){
     if(basis?.version!==VERSION||!validDate(basis.snapshotDate)||basis.snapshotDate>proposalDate||JSON.stringify([...basis.stores].sort())!==JSON.stringify([...stores].sort()))throw Error('佔用明細核對基準不符，請重新核對；原批次不變。');
     const seen=new Set();for(const r of basis.reservations){const k=key(r.warehouseCode,r.sku);if(seen.has(k)||!['T00',...stores].includes(r.warehouseCode)||!Number.isSafeInteger(r.quantity)||r.quantity<=0)throw Error('佔用確認量異常，請重新核對。');seen.add(k);}return basis;
   }
-  global.OccupiedInventory=Object.freeze({VERSION,collector,acceptWorkbook,review,confirm,validateBasis});
+  global.OccupiedInventory=Object.freeze({VERSION,collector,acceptWorkbook,review,automatic,confirm,validateBasis});
 })(typeof self !== 'undefined'?self:globalThis);

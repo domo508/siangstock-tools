@@ -1,3 +1,7 @@
+## 2026-12-07 週調撥佔用自動採用已部署
+
+本輪僅調整週調撥；主採購佔用匯入與計算仍未啟用。共用模組保留review人工模式及occupied-v1相容，週調撥新計算改用automatic。既有採購／調撥批次、核准、ERP與歷史不追溯改寫。操作與發布證據見OCCUPIED_INVENTORY.md及store-transfer/NEXT_PHASE.md。
+
 ## 2026-12-07 第三區採購卡片CIS已正式部署
 
 使用者確認新版後授權部署，功能d30382c已推正式feature/company-tools-static-site；API d98b8da3-0228-4641-9dad-20943a82fa01、Static 62057c8e-58dc-46c5-a40f-585a6fcfb0df均100%。主採購20261207-procurement-stage-three-cis-r1、首頁20261207-stage-three-cis-entry-r1及執行／版本資訊／資產入口同步。15項服務綁定與執行設定完全相同，未改資料表、DNS、安全權限、Google授權或核心計算。靜態6807檔SHA256 1d91858610205e2f1f48d686b9a24eed9afaacdc6269dd739fce5a48e93df2a4。

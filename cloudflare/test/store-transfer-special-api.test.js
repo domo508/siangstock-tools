@@ -12,7 +12,7 @@ const id = 'TR-REASONS';
 const hq = 'siang01@siangapato.com.tw';
 const email = { R00: 'tpzssa@siangapato.com.tw', R01: 'txg_sianga_pato@siangapato.com.tw' };
 async function call(path, method = 'GET', body, actor = hq) {
-  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261201-transfer-occupied-r1' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
+  return storeTransferRoute(new Request(`https://siangstock.com/api/store-transfer${path}`, { method, headers: { Origin: 'https://siangstock.com', 'Content-Type': 'application/json', 'X-Test-Email': actor, 'X-Store-Transfer-Version': '20261207-transfer-occupied-auto-r1' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
 }
 const detail = async () => (await call(`/batches/${id}`)).json();
 const items = store => ['PASS', 'EDIT', 'ZERO'].map(sku => ({storeCode:store,sku,productName:`合成${sku}`,suggestedQuantity:2,itemType:'regular',calculationDate:'2026-11-04',decisionSnapshot:{hqAvailable:20,hqReleasable:20,hqSupplyCeiling:20,...(sku==='PASS'?{salesBasisVersion:2,warehouseDemandSales42:42,replenishmentSales42:46}:{} )}}));
@@ -100,7 +100,7 @@ it('完成、取消、刪除批次不許寫入，並行關閉使交易及歷史�
 });
 it('舊版、非同源寫入拒絕，沒有新增授權邊界',async()=>{
  const url=`https://siangstock.com/api/store-transfer${endpoint()}`;
- for(const headers of [{Origin:'https://evil.example','X-Store-Transfer-Version':'20261201-transfer-occupied-r1'},{Origin:'https://siangstock.com','X-Store-Transfer-Version':'old'}])await expect(storeTransferRoute(new Request(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json','X-Test-Email':email.R00},body:JSON.stringify(request())}),env)).rejects.toThrow();
+ for(const headers of [{Origin:'https://evil.example','X-Store-Transfer-Version':'20261207-transfer-occupied-auto-r1'},{Origin:'https://siangstock.com','X-Store-Transfer-Version':'old'}])await expect(storeTransferRoute(new Request(url,{method:'PUT',headers:{...headers,'Content-Type':'application/json','X-Test-Email':email.R00},body:JSON.stringify(request())}),env)).rejects.toThrow();
 });
 it('正常商品送審核准及真實XLSX往返，不包含特殊項目',async()=>{
  await submit('R00');await approve('R00',true);

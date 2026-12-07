@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261201-transfer-occupied-r1";
+  const APP_VERSION = "20261207-transfer-occupied-auto-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -245,9 +245,9 @@
   }
 
   function updateReady() {
-    const ready = Boolean(state.files.master && state.files.marketing && $("inventory-file").files.length && $("sales-files").files.length && $("transfer-file").files.length && state.occupiedUI?.ready());
+    const ready = Boolean(state.files.master && state.files.marketing && $("inventory-file").files.length && $("sales-files").files.length && $("transfer-file").files.length && $('occupied-file').files.length && !state.occupiedUI?.busy());
     $("calculate-button").disabled = !ready;
-    $("hq-status").textContent = ready ? "資料已備妥，可以開始本機檢核與計算。" : "請先備妥兩項固定來源及四類本次資料，並完成佔用核對。";
+    $("hq-status").textContent = ready ? "資料已備妥，可以開始本機檢核與計算。" : "請先備妥兩項固定來源及四類本次資料；選齊後按產生建議，會自動檢查佔用。";
   }
 
   function updateFile(event) {
@@ -1018,6 +1018,8 @@
   }
   async function calculate() {
     if (!(await checkRuntimeVersion())) return;
+    $("calculate-button").disabled = true;
+    await state.occupiedUI.ensure();
     const occupiedBasis = state.occupiedUI.basis();
     const stores = selectedStores(); if (!stores.length) throw new Error("請至少勾選一間門市。");
     beginCalculationPreview();
@@ -2115,7 +2117,7 @@
   const occupiedFileId=file=>{if(!file)return 0;if(!occupiedFileIds.has(file))occupiedFileIds.set(file,++occupiedFileSequence);return occupiedFileIds.get(file);};
   state.occupiedUI = globalThis.StoreTransferOccupiedUI.mount({
     checkVersion:checkRuntimeVersion, stores:selectedStores, proposalDate:()=>$("proposal-date").value,
-    contextKey:()=>[...["inventory-file","transfer-file","occupied-file","master-file","sales-files"].map(id=>[...$(id).files].map(occupiedFileId)),[occupiedFileId(state.files.master),occupiedFileId(state.files.marketing)],selectedStores(),$("proposal-date").value,$("occupied-date").value,$("occupied-scope").checked],
+    contextKey:()=>[...["inventory-file","transfer-file","occupied-file","master-file","sales-files"].map(id=>[...$(id).files].map(occupiedFileId)),[occupiedFileId(state.files.master),occupiedFileId(state.files.marketing)],selectedStores(),$("proposal-date").value],
     async loadContext(){
       const inventoryFile=$("inventory-file").files[0],transferFile=$("transfer-file").files[0];
       if(!inventoryFile||!transferFile)throw Error("請先選擇同時點實際庫存及期間調撥單。");
@@ -2126,7 +2128,7 @@
     },
     invalidateCalculation(){state.calculation=null;state.formalCalculation=null;$("calculation-results").hidden=true;$("publish-button").disabled=true;updateReady();},onReady:updateReady
   });
-  ["occupied-date","occupied-scope","proposal-date","lock-at"].forEach(id=>$(id).addEventListener("change",()=>state.occupiedUI.invalidate()));
+  ["proposal-date","lock-at"].forEach(id=>$(id).addEventListener("change",()=>state.occupiedUI.invalidate()));
   $("store-options").addEventListener("change",()=>state.occupiedUI.invalidate());
   start();
 
@@ -2148,7 +2150,7 @@
     if(document.activeElement?.closest('#new-candidate-panel'))return S('確認下採前新品候選','先更新候選，再勾選確認待上市或一般商品；不建立採購單與首配量。','#new-candidate-summary');
     if (!state.files.master || !state.files.marketing) return S('下一步：取得兩項固定來源', '完成公司 Google 授權再自動取得；也可依原流程手動備援。', '#fixed-source-title');
     for(const id of ['inventory-file','sales-files','transfer-file']) if (!$(id).files.length) return S('下一步：備妥本次必要資料', '請依卡片說明提供最新庫存、近12週銷售及期間調撥單。', '#'+id);
-    if(!state.occupiedUI.ready()) return S('下一步：核對本週佔用明細','請備妥總倉與本次門市來源，確認用途與重複訂單；完成後再自行計算。','#occupied-status');
+    if(!state.occupiedUI.ready()) return S('下一步：產生本週調撥建議','佔用將隨計算自動檢查；只有例外才需處理，不必逐筆確認。','#calculate-button');
     return S('下一步：產生本週調撥建議', '確認門市、模式及日期後，再按原本的產生建議按鈕。', '#calculate-button');
   }});
 })();

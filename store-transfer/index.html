@@ -9,7 +9,7 @@
   <title>門市週補貨與調撥｜翔仔居家</title>
   <link rel="stylesheet" href="../site.css">
   <link rel="stylesheet" href="../cost-analysis/style.css">
-  <link rel="stylesheet" href="style.css?v=20261201-transfer-occupied-r1">
+  <link rel="stylesheet" href="style.css?v=20261207-transfer-occupied-auto-r1">
   <link rel="stylesheet" href="/live-guidance/style.css?v=20261103-guidance-compact-r6">
 </head>
 <body>
@@ -91,7 +91,7 @@
       <p id="supervisor-status" role="status" aria-live="polite"></p><div id="supervisor-batch-list" class="performance-controls"></div><div id="supervisor-detail"></div>
     </section>
     <section id="hq-panel" class="panel" data-weekly-view hidden aria-labelledby="hq-title">
-      <div class="section-heading"><div><p class="eyebrow">總部工作台</p><h2 id="hq-title">建立本週調撥建議</h2></div><div class="heading-actions"><p>依實際建立日排下一個工作日回覆；遇公司不作業日自動順延，總部核准後第2天預計到店。</p><div class="heading-rule-links"><a id="transfer-rules-link" class="secondary-button compact" href="rules/?deploy=20261201-bulk-exclusions-r1" hidden>周調撥適用／排除規則</a><a id="rules-link" class="secondary-button compact" href="../procurement-planning/rules-admin/?from=store-transfer&amp;deploy=20261201-transfer-occupied-r1#store-inventory" hidden>展示／最低庫存規則</a></div></div></div>
+      <div class="section-heading"><div><p class="eyebrow">總部工作台</p><h2 id="hq-title">建立本週調撥建議</h2></div><div class="heading-actions"><p>依實際建立日排下一個工作日回覆；遇公司不作業日自動順延，總部核准後第2天預計到店。</p><div class="heading-rule-links"><a id="transfer-rules-link" class="secondary-button compact" href="rules/?deploy=20261201-bulk-exclusions-r1" hidden>周調撥適用／排除規則</a><a id="rules-link" class="secondary-button compact" href="../procurement-planning/rules-admin/?from=store-transfer&amp;deploy=20261207-transfer-occupied-auto-r1#store-inventory" hidden>展示／最低庫存規則</a></div></div></div>
       <div class="period-grid">
         <label><span>本週週次</span><input id="week-key" type="week" required></label>
         <label><span>建議產生日</span><input id="proposal-date" type="date" required></label>
@@ -133,14 +133,14 @@
         <article class="upload-card"><h3>期間調撥單</h3><p>正式補貨將提交列為待發貨、發貨審核列為在途；A/B模式另行排除提交。</p><label class="file-button">選擇期間調撥單<input id="transfer-file" type="file" accept=".xlsx,.xls"></label><p class="file-name" data-for="transfer-file">尚未選擇</p></article>
       </div>
         <section id="occupied-panel" class="occupied-panel" aria-labelledby="occupied-title">
-        <div class="section-heading compact"><div><p class="eyebrow">每週必要來源・僅總部核對</p><h3 id="occupied-title">佔用明細：先確認用途，再計算可配量</h3><p>保留原實際庫存及期間調撥單；新增總倉＋本次全部門市的完整佔用明細。檔案只在本機處理，不上傳原檔、訂單號或備註。</p></div></div>
-        <div class="occupied-controls"><label class="file-button">選擇佔用明細<input id="occupied-file" type="file" accept=".xlsx,.xls"></label><p class="file-name" data-for="occupied-file">尚未選擇</p><label>佔用／實際庫存共同快照日<input id="occupied-date" type="date"></label><label><input id="occupied-scope" type="checkbox">已確認庫存與佔用為同一時點，包含總倉及本次全部門市（含零佔用）；不是只匯出有佔用的單店。</label></div>
-        <button id="occupied-read" type="button" class="secondary-button">核對佔用明細</button><p id="occupied-status" class="status-line" role="status" aria-live="polite">尚未核對，缺少佔用資料不會當成0。既有批次仍可沿原流程接續。</p>
-        <details><summary>哪些數量會納入，如何避免重複？</summary><p>已與期間調撥單對上的佔用不再加減；POS／電商客訂與凍結需總部核對有效性及原因。零量不另加需求，舊單、來源不明與跨倉同單會提示；同來源訂單不能多次採用。完成後只扣一次可用量，不另加到歷史銷售；@備註仍只控制原本的銷售判斷。請先核對原訂單／履約倉別，不能只因同品號就相加。</p><p>匯出單一工作表.xlsx（建議）或.xls，保留店倉編號、貨號、佔用庫存、單據類別、單據編碼、原訂單號及單據新增時間。讀取完成後核對明細，勾選並填共同原因可批次確認；來源重疊列須逐筆處理。最後按完成核對，再自行產生建議，不會自動開批次或核准。</p></details>
+        <div class="section-heading compact"><div><p class="eyebrow">每週必要來源・自動檢查</p><h3 id="occupied-title">佔用明細：正常自動採用，僅處理異常</h3><p>保留原實際庫存及期間調撥單；新增總倉＋本次全部門市的完整佔用明細。檔案只在本機處理，不上傳原檔、訂單號或備註。</p></div></div>
+        <div class="occupied-controls"><label class="file-button">選擇佔用明細<input id="occupied-file" type="file" accept=".xlsx,.xls"></label><p class="file-name" data-for="occupied-file">尚未選擇</p></div>
+        <button id="occupied-read" type="button" class="secondary-button">重新檢查佔用／查看異常</button><p id="occupied-status" class="status-line" role="status" aria-live="polite">選擇同批匯出的佔用明細後，直接按產生本週調撥建議。未列出的倉別視為零佔用；缺檔或讀取失敗仍停止。既有批次不變。</p>
+        <details><summary>哪些數量會納入，如何避免重複？</summary><p>已與期間調撥單對上的佔用不再加減；POS／電商有效客訂與庫存凍結自動保留；未列出的本次倉別視為零佔用。零量不另加需求，日期異常、來源不明與跨倉同單會提示；同來源訂單不能多次採用。完成後只扣一次可用量，不另加到歷史銷售；@備註仍只控制原本的銷售判斷。請先核對原訂單／履約倉別，不能只因同品號就相加。</p><p>匯出單一工作表.xlsx（建議）或.xls，保留店倉編號、貨號、佔用庫存、單據類別、單據編碼、原訂單號及單據新增時間。按產生建議時自動檢查，無異常直接計算；只有來源重疊、數量不符或未知單據等例外才列出處理。無需零佔用列或額外填共同日期／確認範圍，不會自動儲存公司批次或核准。</p></details>
         <div id="occupied-review" hidden><div class="occupied-controls"><label>搜尋品號／品名／單號<input id="occupied-search" type="search"></label><label><input id="occupied-pending" type="checkbox" checked>只看尚未確認</label></div><p id="occupied-count" role="status"></p>
         <div class="occupied-actions"><button id="occupied-select-page" type="button" class="secondary-button">勾選本頁待確認</button><button id="occupied-clear-selection" type="button" class="secondary-button">清除已選</button><label>批次確認原因<input id="occupied-bulk-reason" maxlength="300" placeholder="例如：已核對仍有效、尚未交付"></label><button id="occupied-adopt" type="button" class="secondary-button">所選確認有效並保留</button><button id="occupied-ignore" type="button" class="secondary-button">所選確認不另採用</button></div>
         <div class="result-table-wrap occupied-table" tabindex="0" aria-label="佔用明細核對"><table class="transfer-table"><thead><tr><th>選擇</th><th>原列／倉別</th><th>品號／品名</th><th>佔用量</th><th>來源單據</th><th>核對原因</th><th>本次決定</th></tr></thead><tbody id="occupied-rows"></tbody></table></div><div class="occupied-actions"><button id="occupied-prev" class="secondary-button" type="button">上一頁</button><button id="occupied-next" class="secondary-button" type="button">下一頁</button></div></div>
-        <button id="occupied-confirm" type="button" class="primary-button" disabled>完成核對並採用本次基準</button>
+        <button id="occupied-confirm" type="button" class="primary-button" disabled>完成異常處理並繼續</button>
       </section>
       <details class="upload-card performance-source"><summary>庫存成效快照日期（選填；銷售摘要自動保存）</summary><div class="performance-controls"><p>確認後隨本次正式批次保存門市日彙總，不傳原檔、訂單或備註原文。未填不影響原補貨流程；銷售摘要仍自動保存，庫存快照需核對日期後另存。舊批次可由下方獨立補匯銷售。</p>
         <label><input id="performance-collect" type="checkbox"> 本次同步累積成效指標</label>
@@ -150,7 +150,7 @@
       <details id="performance-import" class="upload-card" hidden><summary>歷史成效資料補匯（不重建批次）</summary><p>以原正式批次的商品範圍核對銷售，只保存各店每日數字；不更動調撥量、核准或ERP。需完整門市報表，原始檔留在本機。銷售檔不含歷史庫存；本次也不推估歷史成本。</p>
       <div class="performance-controls"><label>原正式批次<select id="performance-import-batch"></select></label><button id="performance-import-refresh" class="secondary-button" type="button">更新可補匯批次</button><label>完整銷售開始<input id="performance-import-start" type="date" required></label><label>完整銷售結束<input id="performance-import-end" type="date" required></label><label>無@為缺貨轉寄的啟用日<input id="performance-import-remark" type="date" value="2026-11-11" required></label><label class="file-button">選擇歷史銷售檔<input id="performance-import-files" type="file" accept=".xlsx,.xls" multiple></label></div>
       <label><input id="performance-import-complete" type="checkbox">確認上述期間涵蓋本批全部門市、包含銷貨及退貨等完整資料；期間內沒有交易的門市日期可視為0。</label><p id="performance-import-status" class="status-line" role="status" aria-live="polite"></p><button id="performance-import-save" class="primary-button" type="button">讀取並補匯銷售成效</button></details>
-      <div class="action-row"><button id="calculate-button" class="primary-button" type="button" disabled>產生本週調撥建議</button><p id="hq-status" class="status-line">請先備妥兩項固定來源及四類本次資料，並完成佔用核對。</p></div>
+      <div class="action-row"><button id="calculate-button" class="primary-button" type="button" disabled>產生本週調撥建議</button><p id="hq-status" class="status-line">請先備妥兩項固定來源及四類本次資料，選齊後按產生建議，會自動檢查佔用。</p></div>
       <div id="calculation-results" class="calculation-results" hidden>
         <div class="section-heading compact"><div><h3>本週建議預覽</h3><p id="calculation-summary"></p></div><button id="publish-button" class="primary-button" type="button">建立門市確認批次</button></div>
         <div id="new-product-reconfirm-panel" class="result-alert warn" hidden><p>部分新品首配核定已超過14天。請依最新銷售、門市庫存及待發／在途核對下方建議；可在第二次總部覆核減量，不必補完過時的首配餘量。</p><label><input id="new-product-reconfirmed" type="checkbox">已重新核對逾期首配，本週仍需帶入下列需求，出貨前由總部覆核實際數量。</label></div>
@@ -252,25 +252,25 @@
   <script src="../procurement-planning/core.js?v=20261207-procurement-stage-three-cis-r1"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="../procurement-planning/google-sources.js?v=20261207-procurement-stage-three-cis-r1"></script>
-  <script src="activity.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="workflow.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="../procurement-planning/occupied-inventory.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="occupied-ui.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="core.js?v=20261201-transfer-occupied-r1"></script>
+  <script src="activity.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="workflow.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="../procurement-planning/occupied-inventory.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="occupied-ui.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="core.js?v=20261207-transfer-occupied-auto-r1"></script>
   <script src="xlsx-preflight.js?v=20260916-xlsx-reader-r1"></script>
   <script src="/live-guidance/progress.js?v=20261103-guidance-compact-r6"></script>
 <script src="/live-guidance/app.js?v=20261103-guidance-compact-r6"></script>
   <script src="../procurement-planning/shortage-batch.js?v=20261207-procurement-stage-three-cis-r1"></script>
-  <script src="bulk-supply.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="new-candidates-core.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="new-candidates-ui.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="new-products-core.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="new-products-ui.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="performance-core.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="performance-import.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="performance-ui.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="supervisor-ui.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="special-requests.js?v=20261201-transfer-occupied-r1"></script>
-  <script src="app.js?v=20261201-transfer-occupied-r1"></script>
+  <script src="bulk-supply.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="new-candidates-core.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="new-candidates-ui.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="new-products-core.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="new-products-ui.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="performance-core.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="performance-import.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="performance-ui.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="supervisor-ui.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="special-requests.js?v=20261207-transfer-occupied-auto-r1"></script>
+  <script src="app.js?v=20261207-transfer-occupied-auto-r1"></script>
 </body>
 </html>
