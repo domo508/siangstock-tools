@@ -32,7 +32,7 @@ function mount(options){
  }
  async function readReport(file){
   if(typeof Worker!=='function')throw Error('瀏覽器不支援背景讀檔，請使用最新版Chrome或Edge。');
-  const worker=new Worker('../procurement-planning/occupied-reader-worker.js?v=20261214-transfer-source-feedback-r1');
+  const worker=new Worker('../procurement-planning/occupied-reader-worker.js?v=20261214-transfer-occupied-documents-r1');
   return new Promise((resolve,reject)=>{const end=()=>{clearTimeout(timer);worker.terminate();};const timer=setTimeout(()=>{end();reject(Error('佔用明細讀取逾時，請確認檔案並重新核對。'));},180000);
    worker.onmessage=e=>{if(e.data.progress){status(`正在背景讀取佔用明細，已檢查${Number(e.data.progress).toLocaleString()}列…原檔不會上傳。`);return;}end();e.data.ok?resolve(e.data.report):reject(Error(e.data.message));};worker.onerror=()=>{end();reject(Error('佔用讀檔元件載入失敗，請重新整理最新版後再試。'));};worker.postMessage({file});
   });

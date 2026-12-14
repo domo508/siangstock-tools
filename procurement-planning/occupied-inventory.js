@@ -3,6 +3,8 @@
   const VERSION = 'occupied-v1';
   const norm = v => String(v ?? '').normalize('NFKC').trim();
   const code = v => norm(v).toUpperCase();
+  const isHold = type => ['庫存凍結','庫存凍結單'].includes(type);
+  const isStockDocument = type => ['出庫單','入庫單'].includes(type);
   const key = (warehouse,sku) => `${warehouse}|${sku}`;
   const columns = {warehouse:['店倉編號','倉庫編號'],sku:['貨號','ERP品號'],name:['品名','商品品名'],quantity:['佔用庫存','占用庫存'],type:['單據類別'],document:['單據編碼'],original:['原訂單號'],added:['單據新增時間'],color:['色號'],size:['碼號'],barcode:['條碼']};
   const header = v => norm(v).replace(/[\s\u200B-\u200D\uFEFF]/g,'');
@@ -46,7 +48,7 @@
     const scope=new Set(['T00',...options.stores]);const rows=[],aliases=new Map();
     const missing=[...scope].filter(w=>!report.warehouses.includes(w));if(missing.length&&!options.automatic)throw Error(`佔用明細缺少${missing.join('、')}倉別，請匯出完整範圍（含零佔用），不可將缺倉當成0。`);
     for(const r of report.records){
-      const inScope=scope.has(r.warehouse),customer=['POS訂單','電商訂單'].includes(r.type),hold=r.type==='庫存凍結';
+      const inScope=scope.has(r.warehouse),customer=['POS訂單','電商訂單'].includes(r.type),hold=isHold(r.type),stock=options.automatic&&isStockDocument(r.type);
       let mode='review',reason='來源用途／狀態待確認，不自動扣除。';
       if(!inScope){mode='outside';reason='不屬本次總倉／門市，不納入本次計算。';}
       else if(r.type==='調撥單'){
@@ -55,15 +57,16 @@
         if(r.document&&matches.length&&qty===Math.abs(r.quantity)){mode='transfer';reason='已由期間調撥單處理；正式／A/B沿用各自原口徑，不再重複加減。';}
         else reason='調撥來源／數量無法對上，請更新來源或確認不另採用；不能再當客訂扣除。';
       } else if(customer)reason='顧客訂單尚缺取消／結案狀態，請總部確認仍有效且未交付。';
+      else if(stock)reason='ERP目前出入庫保留數量，依正負佔用處理。';
       else if(hold)reason='庫存凍結用途待確認；確認不可用才保留數量。';
       const addedDate=dateOf(r.added),age=validDate(addedDate)?Math.floor((Date.parse(options.snapshotDate)-Date.parse(addedDate))/86400000):null;
       if(inScope && mode!=='transfer' && (age==null||age<0||age>90))reason+=age>90?' 舊單超過90天，請特別核對。':age<0?' 單據晚於快照日，不能採用。':' 單據日期不明，不能採用。';
-      const canReserve=inScope&&mode==='review'&&(customer||hold)&&r.quantity>0&&!!r.document&&age!=null&&age>=0;
+      const canReserve=inScope&&mode==='review'&&(customer||hold||stock)&&r.quantity>0&&!!r.document&&age!=null&&age>=0;
       const row={...r,mode,reason,canReserve,customer,duplicateGroup:''};rows.push(row);
-      if(inScope&&(customer||hold)){for(const alias of [r.document,r.original].filter(Boolean)){const k=key(alias,r.sku);if(!aliases.has(k))aliases.set(k,[]);aliases.get(k).push(row);}}
+      if(inScope&&(customer||hold||stock)){for(const alias of [r.document,r.original].filter(Boolean)){const k=key(alias,r.sku);if(!aliases.has(k))aliases.set(k,[]);aliases.get(k).push(row);}}
     }
     // Connected aliases include POS-to-ecommerce handoffs across warehouses.
-    let group=0;const seen=new Set();for(const row of rows.filter(r=>(r.customer||r.type==='庫存凍結')&&scope.has(r.warehouse))){if(seen.has(row))continue;const todo=[row],component=[];while(todo.length){const x=todo.pop();if(seen.has(x))continue;seen.add(x);component.push(x);for(const a of [x.document,x.original].filter(Boolean))for(const other of aliases.get(key(a,x.sku))||[])if(!seen.has(other))todo.push(other);}if(component.length>1){const id=`overlap-${++group}`;for(const x of component){x.duplicateGroup=id;x.reason+=' 同品號／來源訂單有多列或跨倉對應，不能重複採用；請核對實際履約倉別。';}}}
+    let group=0;const seen=new Set();for(const row of rows.filter(r=>(r.customer||isHold(r.type)||(options.automatic&&isStockDocument(r.type)))&&scope.has(r.warehouse))){if(seen.has(row))continue;const todo=[row],component=[];while(todo.length){const x=todo.pop();if(seen.has(x))continue;seen.add(x);component.push(x);for(const a of [x.document,x.original].filter(Boolean))for(const other of aliases.get(key(a,x.sku))||[])if(!seen.has(other))todo.push(other);}if(component.length>1){const id=`overlap-${++group}`;for(const x of component){x.duplicateGroup=id;x.reason+=' 同品號／來源訂單有多列或跨倉對應，不能重複採用；請核對實際履約倉別。';}}}
     return {version:VERSION,snapshotDate:options.snapshotDate,stores:[...options.stores],rows,scopeConfirmed:true,automatic:options.automatic===true,zeroWarehouses:missing,dateBasis:options.automatic?'同批匯出／本次分析日':'人工確認快照日'};
   }
   function confirm(audit,decisions) {
@@ -85,13 +88,18 @@
     const components=new Map();for(const row of audit.rows)if(row.duplicateGroup){if(!components.has(row.duplicateGroup))components.set(row.duplicateGroup,[]);components.get(row.duplicateGroup).push(row);}
     for(const row of audit.rows){
       if(row.mode!=='review')continue;
+      // Company workflow: negative receipt occupancy is preorder placeholder stock,
+      // not physical stock. Ignore this row without netting real customer orders.
+      if((row.type==='收貨單'||isStockDocument(row.type))&&row.quantity<0&&row.document&&validDate(dateOf(row.added))&&dateOf(row.added)<=options.snapshotDate){row.automaticDecision={action:'ignore',reason:'依公司收貨／出入庫規則略過負佔用；不增加實際可配庫存，不抵銷客訂佔用。'};continue;}
       const group=row.duplicateGroup?components.get(row.duplicateGroup):null;
       if(group){
+        const distinctDetails=group.every(x=>x.customer&&x.canReserve&&x.type===group[0].type&&x.warehouse===group[0].warehouse&&x.document===group[0].document&&x.original&&x.original!==x.document)&&new Set(group.map(x=>x.original)).size===group.length;
+        if(distinctDetails){for(const x of group){x.duplicateGroup='';x.reason='同倉同單據但原訂單號各不相同，分別保留有效明細佔用。';}}
         // Only byte-equivalent transaction facts can be safely collapsed.
-        if(!group.every(x=>x.canReserve&&fingerprint(x)===fingerprint(group[0])))continue;
-        if(row!==group[0]){row.automaticDecision={action:'ignore',reason:'同倉／同單據及全部明細欄位完全一致，重複列不再扣除。'};continue;}
+        if(!distinctDetails&&!group.every(x=>x.canReserve&&fingerprint(x)===fingerprint(group[0])))continue;
+        if(!distinctDetails&&row!==group[0]){row.automaticDecision={action:'ignore',reason:'同倉／同單據及全部明細欄位完全一致，重複列不再扣除。'};continue;}
       }
-      if(row.canReserve)row.automaticDecision={action:'reserve',reason:row.type==='庫存凍結'?'ERP目前庫存凍結，自動保留不可用數量。':'ERP目前有效客訂佔用，自動保留未交付數量。'};
+      if(row.canReserve)row.automaticDecision={action:'reserve',reason:isHold(row.type)?'ERP目前庫存凍結，自動保留不可用數量。':isStockDocument(row.type)?'ERP目前出入庫正佔用，自動保留不可用數量。':'ERP目前有效客訂佔用，自動保留未交付數量。'};
     }
     audit.pending=audit.rows.filter(r=>r.mode==='review'&&!r.automaticDecision).length;
     return audit;
