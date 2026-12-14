@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261214-procurement-download-feedback-r1";
+  const APP_VERSION = "20261214-procurement-local-download-r2";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -385,7 +385,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261214-procurement-download-feedback-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261214-procurement-local-download-r2");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -618,7 +618,8 @@
   }
 
   function localParentPublicationMessage(draft) {
-    if(!draft.autoShare||draft.autoShare.status==='shared')return '';
+    if(!draft.autoShare)return '';
+    if(draft.autoShare.status==='shared')return draft.autoShare.previousFailure?`已共用成功；最近一次未完成紀錄（已恢復）：${draft.autoShare.previousFailure.message}。${draft.autoShare.previousFailure.failedAt?`記錄時間：${taipeiDateTime(draft.autoShare.previousFailure.failedAt)}。`:''}`:'';
     return `母批次編號：${draft.parentBatchId||draft.id}；未共用原因：${draft.autoShare.message||'上次發布尚未完成，未確認公司共用成功。請保留本機結果，核對公司登入及版本後重試。'}`;
   }
   function renderResumeDrafts() {
@@ -639,7 +640,7 @@
       summary.textContent = `${supersededParent ? "舊版母批次・已被新版取代・" : parentDraft ? "目前母批次・" : ""}${draft.activeWorkUnit?.label || "尚未選擇審核單位"}・${workflowStageLabel(draft.stage)}${amount > 0 ? `・${formatCurrency(amount)}` : ""}・${parentVersionSummary(draft)}・最後保存${taipeiDateTime(draft.updatedAt)}`;
       if(draft.autoShare)summary.textContent+=draft.autoShare.status==='shared'?"・已共用":"・尚未確認共用成功，請重試發布";
       copy.append(title, summary);
-      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=livePublication&&!livePublication.error?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
+      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=(livePublication?!livePublication.error:draft.autoShare?.status==='shared')?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
       const actions = document.createElement("div"); actions.className = "resume-draft-actions";
       const resume = document.createElement("button"); resume.type = "button"; resume.className = "primary-button"; resume.textContent = "繼續操作";
       resume.addEventListener("click", async () => {
@@ -880,7 +881,8 @@
       state.parentPublishDraft=structuredClone(draft);local=structuredClone(draft);get('#retry-parent-publication').hidden=true;
       progress(phase);timer=setInterval(()=>parentPublicationStatus(`母批次 ${draft.id} 仍在等待「${phase}」完成；請保留原頁，不會自動重送。`,false,draft.id),20000);
       renderResumeDrafts();
-      local.autoShare={status:'pending'};await saveLocalDraftSnapshot(local);
+      const previousFailure=draft.autoShare?.message?{message:draft.autoShare.message,failedAt:draft.autoShare.failedAt||''}:draft.autoShare?.previousFailure;
+      local.autoShare={status:'pending',...(previousFailure?{previousFailure}: {})};await saveLocalDraftSnapshot(local);
       progress('核對工具版本');if(!await checkRuntimeVersion())throw new Error('請保留本機母批次並重新載入最新版後重試共用，不需重新計算。');
       const stable=completeParentShareSnapshot(draft);delete stable.autoShare;stable.updatedAt=stable.analysis.meta.calculationStartedAt;stable.sharedDraftId='';stable.sharedDraftRevision=0;
       progress('壓縮與檢查計算快照');const encoded=await encodeSharedSnapshot(stable);
@@ -889,11 +891,11 @@
       try{result=await postJson('/api/procurement/auto-publish-parent/'+encodeURIComponent(draft.id),{analysisMonth:draft.controls.month,checkpoint:draft.controls.checkpoint,workflowType:draft.workflowType,batchId:'',stage:'analysis',workUnitLabel:'尚未選擇審核單位',parentBatchId:draft.id,workUnitIds:[],supplierSummary:[],amount:0,...encoded,expectedRevision:0},{'X-Procurement-Version':APP_VERSION},'PUT',{signal:AbortSignal.timeout(45000)});}
       catch(error){if(['AbortError','TimeoutError'].includes(error.name))throw new Error('發布回覆逾時，結果尚未確認；請保留本機資料並核對公司共用狀態。重試仍使用同一母批次，不會另建編號。');throw error;}
       if(result.draft?.id!==draft.id||result.draft.parentBatchId!==draft.id||result.draft.stage!=='analysis')throw new Error('共用回應身分無法核對，請重新讀取公司來源確認。');
-      confirmedDraft=result.draft;local.autoShare={status:'shared',updatedAt:result.draft.updatedAt,updatedBy:result.draft.updatedBy};local.sharedDraftId=result.draft.id;local.sharedDraftRevision=result.draft.revision;
+      confirmedDraft=result.draft;local.autoShare={status:'shared',updatedAt:result.draft.updatedAt,updatedBy:result.draft.updatedBy,...(local.autoShare?.previousFailure?{previousFailure:local.autoShare.previousFailure}:{})};local.sharedDraftId=result.draft.id;local.sharedDraftRevision=result.draft.revision;
       progress('保存已確認的共用結果');await saveLocalDraftSnapshot(local);if(state.parentBatchId===draft.id&&!state.activeWorkUnit){state.sharedDraftId=local.sharedDraftId;state.sharedDraftRevision=local.sharedDraftRevision;}
       state.parentPublishDraft=null;
       progress('更新公司共用入口');await loadLatestSharedParent(true);
-      parentPublicationStatus(`母批次 ${draft.id} 已發布公司共用；${result.draft.updatedBy}・${taipeiDateTime(result.draft.updatedAt)}。${state.latestSharedParent?.id===draft.id?'主入口已採用此筆完整母批次。':state.latestSharedParent?'主入口已有較新母批次，本筆保留於舊批次供接續／查詢。':'主入口狀態暫時無法核對，請重新整理確認；不需重新計算。'}`,false,draft.id);
+      parentPublicationStatus(`母批次 ${draft.id} 已發布公司共用；${result.draft.updatedBy}・${taipeiDateTime(result.draft.updatedAt)}。${local.autoShare.previousFailure?`最近一次未完成紀錄（已恢復）：${local.autoShare.previousFailure.message}。`:''}${state.latestSharedParent?.id===draft.id?'主入口已採用此筆完整母批次。':state.latestSharedParent?'主入口已有較新母批次，本筆保留於舊批次供接續／查詢。':'主入口狀態暫時無法核對，請重新整理確認；不需重新計算。'}`,false,draft.id);
       renderResumeDrafts();return true;
     }catch(error){
       if(confirmedDraft){state.parentPublishDraft=null;if(state.parentBatchId===draft.id&&!state.activeWorkUnit){state.sharedDraftId=confirmedDraft.id;state.sharedDraftRevision=confirmedDraft.revision;}parentPublicationStatus(`公司已確認母批次 ${draft.id} 共用成功，但「${phase}」未完成：${error.message}。請重新整理公司共用入口核對，不需重算或另建母批次。`,true,draft.id);renderResumeDrafts();return false;}
@@ -1011,7 +1013,7 @@
       const summary = document.createElement("p");
       summary.textContent = `${supersededParent ? "舊版母批次・已被新版取代・僅供查閱・" : parentDraft ? "本月份保留母批次・接續／查閱・" : ""}${workflowStageLabel(draft.stage)}・${formatCurrency(draft.amount)}・第${draft.revision}版・${parentVersionSummary(draft)}・${draft.updatedBy}更新於${taipeiDateTime(draft.updatedAt)}`;
       copy.append(title, summary);
-      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=livePublication&&!livePublication.error?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
+      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=(livePublication?!livePublication.error:draft.autoShare?.status==='shared')?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
       const actions = document.createElement("div"); actions.className = "resume-draft-actions";
       const open = document.createElement("button"); open.type = "button"; open.className = "primary-button"; open.textContent = supersededParent ? "查看舊版" : "接續操作";
       open.addEventListener("click", async () => {
@@ -1091,7 +1093,7 @@
   }
 
   async function fetchSharedWorkflowDraft(id) {
-    const response = await fetch(`/api/procurement/collaboration-drafts/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" }, cache: "no-store" });
+    const response = await fetch(`/api/procurement/collaboration-drafts/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(30000) });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) {
       const error = new Error(result.error || `HTTP ${response.status}`);
@@ -1273,7 +1275,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261214-procurement-download-feedback-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261214-procurement-local-download-r2");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -3163,7 +3165,6 @@
     finally { state.recommendationDownloading=false;button.removeAttribute('aria-busy');try{renderWorkUnitDashboard();}catch(error){setRecommendationDownloadStatus(`無法更新下載狀態：${error.message}。請保留原頁資料。`,'error');} }
   }
   async function runSelectedWorkUnitsDownload() {
-    if(!state.activeWorkUnit&&state.analysis?.meta?.calculationStartedAt&&!state.sharedDraftId){setWorkflowStatus('本次完整母批次尚未確認共用成功；請先按「重試共用發布」，不需重新計算，也不建立重複子批次。','error');return;}
     if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){if(!await recommendationDownloadGate()||state.returnScope)return;try{await assertNewProductNotCommitted(state.analysis.meta.newProductOrigin,state.analysis.rows);await downloadRecommendation();}catch(error){setWorkflowStatus(`新品子批次下載停止：${error.message}`,'error');}return;}
     if (!await recommendationDownloadGate()) return;
     recommendationDownloadProgress('核對最新公司台帳');
@@ -3185,17 +3186,7 @@
     }
     const sharedParents = sharedParentsForCurrentPeriod();
     const currentParentIsShared = sharedParents.some((draft) => draft.id === state.parentBatchId);
-    if (!currentParentIsShared && sharedParents.length) {
-      const priorSharedParent = sharedParents.sort((left, right) => String(parentCreatedAt(right)).localeCompare(String(parentCreatedAt(left))))[0];
-      const currentParent = state.workflowDrafts.find((draft) => draft.id === state.parentBatchId) || workflowSnapshot("analysis");
-      const publishCurrent = globalThis.confirm(`公司共用區目前仍是另一個母批次：\n${parentVersionSummary(priorSharedParent)}\n\n你現在使用的是新版母批次：\n${parentVersionSummary(currentParent)}\n\n若直接分批，其他同事仍可能開到舊金額。按「確定」先將本次母批次發布為公司目前版本，再建立子批次；按「取消」則停止。`);
-      if (!publishCurrent) {
-        setWorkflowStatus("已停止建立：本次新版母批次尚未發布到公司協作區，其他同事仍可能看到舊版。", "error");
-        return;
-      }
-      recommendationDownloadProgress('發布目前母批次至公司共用');
-      await publishWorkflowDraft(currentParent);
-    }
+    state.localDownloadNeedsPublication = !currentParentIsShared && !state.sharedDraftId;
     const newestParent = newestParentForCurrentPeriod();
     if (newestParent && newestParent.id !== state.parentBatchId && String(parentCreatedAt(newestParent)).localeCompare(String(parentCreatedAt({ id: state.parentBatchId }))) > 0) {
       const currentParent = state.workflowDrafts.find((draft) => draft.id === state.parentBatchId) || { id: state.parentBatchId, controls: { salesDate: elements.salesDate.value } };
@@ -4016,7 +4007,9 @@
     setWorkflowStep(elements.workflowStepDownload, "done", `已下載${state.activeWorkUnit.label}`);
     setWorkflowStep(elements.workflowStepFirst, "active", "請回匯剛下載並完成填量的Excel");
     await persistWorkflowDraft("downloaded");
-    if(state.recommendationDownloading)setRecommendationDownloadStatus("已送出Excel下載，請查看瀏覽器下載清單；完成人工填量後，再至第5區回匯這份檔案。","success");
+    if(state.recommendationDownloading)setRecommendationDownloadStatus(state.localDownloadNeedsPublication
+      ? "已送出本機Excel下載；母批次尚未確認共用，其他同仁暫時讀不到。可先填量回匯，送出待核准前必須完成公司共用與台帳核對。原母批次編號保留，不需重新計算。"
+      : "已送出Excel下載，請查看瀏覽器下載清單；完成人工填量後，再至第5區回匯這份檔案。",state.localDownloadNeedsPublication?"warning":"success");
   }
 
   async function activeConsignmentReservations(suppliers = [], { planning = false } = {}) {
@@ -4249,17 +4242,56 @@
     const random = globalThis.crypto?.randomUUID ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10);
     return `PP-${stamp}-${random}`;
   }
+  async function ensureSubmissionSharedSource() {
+    // Legacy snapshots retain their existing continuation policy. Newly computed
+    // complete parents must be confirmed before any formal pending-ledger write.
+    if (!state.analysis?.meta?.calculationStartedAt) return;
+    const parentId = state.parentBatchId, childId = state.draftId, review = state.review;
+    if (!parentId || !childId || !state.activeWorkUnit) throw new Error("原母批次或子批次身分不完整，請接續原批次。");
+    const assertCurrent = () => {
+      if (state.parentBatchId !== parentId || state.draftId !== childId || state.review !== review) throw new Error("操作批次已變更，已停止送出；請確認原批次後重試。");
+    };
+    setWorkflowStatus("正在核對原母批次公司共用狀態；尚未寫入待核准台帳…");
+    let remote;
+    try { remote = await fetchSharedWorkflowDraft(parentId); }
+    catch (error) {
+      if (error.status !== 404) throw error;
+      assertCurrent();
+      const parent = state.workflowDrafts.find(draft => draft.id === parentId && isParentWorkflowDraft(draft));
+      if (!parent) throw new Error("公司尚無原母批次，本機完整母批次也未找到；請由原操作電腦重試共用發布，不需重新計算。");
+      if (!await autoPublishCompleteParent(parent)) throw new Error("原母批次尚未確認共用成功，已停止送出；請查看原母批次卡片的未共用原因並重試。");
+      assertCurrent();
+      remote = await fetchSharedWorkflowDraft(parentId);
+    }
+    assertCurrent();
+    const original = await decodeSharedSnapshot(remote);
+    if (remote.id !== parentId || !isParentWorkflowDraft(original) || original.id !== parentId || original.parentBatchId !== parentId || original.stage !== 'analysis') throw new Error("公司原母批次身分無法核對，已停止送出；原資料保留。");
+    if (!await loadLedger()) throw new Error("最新公司台帳核對失敗，已停止送出；請重新整理台帳後重試。");
+    assertCurrent();
+    setWorkflowStatus("正在同步本次回匯子批次；尚未寫入待核准台帳…");
+    const snapshot = workflowSnapshot(state.draftStage);
+    const shared = await saveSharedWorkflowDraft(snapshot, Number(snapshot.sharedDraftRevision || 0));
+    assertCurrent();
+    if (shared.id !== childId || shared.parentBatchId !== parentId) throw new Error("公司子批次回應身分不符，已停止送出。");
+    await updateSharedMetadata(snapshot, shared);
+    assertCurrent();
+  }
   async function submitForApproval() {
-    if (!await workflowGate(false)) return;
+    if (state.submissionBusy || !await workflowGate(false) || state.submissionBusy) return;
     if (!state.review || state.review.errors.length) return;
-    state.batchId ||= newBatchId(); elements.submitApproval.disabled = true; setWorkflowStatus("正在寫入待核准台帳；此步驟不寄信…");
+    state.submissionBusy = true; elements.submitApproval.disabled = true;
     try {
+      await ensureSubmissionSharedSource();
+      if (!await workflowGate(false)) return;
+      state.batchId ||= newBatchId();
+      setWorkflowStatus("正在寫入待核准台帳；此步驟不寄信…");
       await refreshCrossMonthBudget();
       await postJson("/api/procurement/batches", batchPayload()); elements.approve.disabled = !state.config.permissions?.canApprove; await loadLedger();
       await persistWorkflowDraft("pending_approval");
       setWorkflowStep(elements.workflowStepApproval, "active", state.config.permissions?.canApprove ? "已送待核准，可正式核准" : "已送待核准，等候核准者處理");
       setWorkflowStatus(state.config.permissions?.canApprove ? `批次${state.batchId}已送待核准；尚未寄信。` : `批次${state.batchId}已送待核准，請由採購核准者處理。`, "success");
-    } catch (error) { elements.submitApproval.disabled = false; setWorkflowStatus(`台帳寫入失敗：${error.message}`, "error"); }
+    } catch (error) { elements.submitApproval.disabled = false; setWorkflowStatus(`送出待核准未完成：${error.message}；原回匯內容保留。`, "error"); }
+    finally { state.submissionBusy = false; if (!state.batchId) elements.submitApproval.disabled = false; }
   }
   async function approveBatch() {
     if (!state.batchId || !state.config.permissions?.canApprove || state.summaryActionBusy) return;

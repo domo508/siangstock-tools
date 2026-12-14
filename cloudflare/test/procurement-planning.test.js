@@ -2778,7 +2778,8 @@ describe("採購規劃前台與入口", () => {
     expect(toolApp).toContain("已改為開啟原批次，未重複建立");
     expect(toolApp).toContain("已停止建立：目前開啟的是舊版母批次");
     expect(toolApp).toContain("同月份另一個母批次已有");
-    expect(toolApp).toContain("本次新版母批次尚未發布到公司協作區");
+    expect(toolApp).toContain("母批次尚未確認共用，其他同仁暫時讀不到");
+    expect(toolApp).toContain("await ensureSubmissionSharedSource()");
     expect(toolApp).toContain("資料截止");
     expect(toolHtml).toContain(`app.js?v=${procurementVersion}`);
     expect(toolHtml).toContain('id="activity-demand-card"');
