@@ -1,0 +1,10 @@
+import {readFileSync} from 'node:fs';import vm from 'node:vm';import{it,expect}from'vitest';
+function setup(){const c={TextDecoder,TextEncoder,Uint8Array,ArrayBuffer,DataView,DecompressionStream,Response,Blob};vm.createContext(c);
+for(const f of ['../inventory/assets/xlsx.full.min.js','../procurement-planning/core.js','../store-transfer/occupied-ui.js'])vm.runInContext(readFileSync(f,'utf8'),c);
+const X=c.XLSX,make=(rows)=>{const w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet(rows),'合成來源');const data=X.write(w,{type:'array',bookType:'xlsx'});return{name:'合成來源.xlsx',arrayBuffer:async()=>data}};
+const files={'inventory-file':make([['店倉編號','店倉名稱','貨號','品名','實際庫存'],['T00','寬承總倉','A1','合成商品',10]]),'transfer-file':make([['單據編碼','狀態','調出倉庫名','調入倉庫名','貨號','品名','數量','開單日期'],['TR1','提交','寬承總倉','翔仔居家-台北中山門市','A1','合成商品',2,'2026/12/14']])};
+c.$=id=>({files:[files[id]].filter(Boolean)});c.inputXlsx=X;c.parser=c.ProcurementPlanningCore;c.workbook=async file=>X.read(await file.arrayBuffer(),{type:'array',cellDates:true,cellStyles:false,dense:true,nodim:true});
+const source=readFileSync('../store-transfer/app.js','utf8'),a=source.indexOf('    async loadContext(){'),b=source.indexOf('    invalidateCalculation()',a);vm.runInContext('globalThis.loadContext=({'+source.slice(a,b)+'}).loadContext',c);return{c,files,make};}
+it('正式loadContext讀取真實XLSX往返，成功回傳原調撥量',async()=>{const{c}=setup();const result=await c.loadContext();expect(result.transfer.records).toHaveLength(1);expect(result.transfer.records[0].quantity).toBe(2);});
+for(const [id,label]of [['inventory-file','最新公司庫存'],['transfer-file','期間調撥單']])it('正式loadContext將'+label+'缺欄與錯檔精準歸屬',async()=>{const{c,files,make}=setup();files[id]=make([['店倉編號','貨號','佔用庫存'],['T00','A1',2]]);await expect(c.loadContext()).rejects.toMatchObject({sourceId:id,sourceLabel:label});});
+it('前置缺檔保持阻擋，不以空調撥或零庫存放行',async()=>{const{c,files}=setup();delete files['inventory-file'];await expect(c.loadContext()).rejects.toMatchObject({sourceId:'inventory-file'});});

@@ -1,5 +1,5 @@
 import { RequestValidationError } from './schema';
-export const CANDIDATE_VERSION='20261207-transfer-upload-cis-r1';
+export const CANDIDATE_VERSION='20261214-transfer-source-feedback-r1';
 type Env={DB:D1Database};
 // Exclude one-off custom SA/SB and every O-prefixed combination SKU; retain history.
 export function isCustomCandidateSku(value:unknown){return /^(?:SA|SB|O)/.test(String(value??'').normalize('NFKC').trim().toUpperCase());}

@@ -545,3 +545,7 @@ html, body { max-width: 100%; overflow-x: clip; }
 @media(max-width:650px) { .fixed-transfer-sources,.weekly-transfer-sources { grid-template-columns:minmax(0,1fr); } }
 
 .occupied-upload .company-operation-feedback { display:none; }
+
+.source-read-error { color:#a44235; background:#fff0ed; padding:.65rem; border-radius:9px; overflow-wrap:anywhere; line-height:1.65; }
+.source-read-error[hidden] { display:none!important; }
+.source-read-error:focus { outline:2px solid #176b87; outline-offset:3px; }

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const APP_VERSION = "20261207-transfer-upload-cis-r1";
+  const APP_VERSION = "20261214-transfer-source-feedback-r1";
   const state = { pendingPurchaseSnapshot: null, config: null, calculation: null, formalCalculation: null, activeBatch: null, activeCollaboration: null, collaborationDrafts: [], calculationStore: "all", batchStore: "all", calculationSku: "", batchSku: "", batchChangesOnly: false, batchSource:"all", files: { master: null, marketing: null }, googleReady: false, runtimeOutdated: false, latestRuntimeVersion: "" };
   const $ = (id) => document.getElementById(id);
   const inputXlsx = globalThis.XLSX;
@@ -2119,12 +2119,11 @@
     checkVersion:checkRuntimeVersion, stores:selectedStores, proposalDate:()=>$("proposal-date").value,
     contextKey:()=>[...["inventory-file","transfer-file","occupied-file","master-file","sales-files"].map(id=>[...$(id).files].map(occupiedFileId)),[occupiedFileId(state.files.master),occupiedFileId(state.files.marketing)],selectedStores(),$("proposal-date").value],
     async loadContext(){
-      const inventoryFile=$("inventory-file").files[0],transferFile=$("transfer-file").files[0];
-      if(!inventoryFile||!transferFile)throw Error("請先選擇同時點實際庫存及期間調撥單。");
-      // Read both with the existing production parser; an ambiguous inventory
-      // file must not become an accepted occupation baseline.
-      parser.parseInventoryWorkbook(await workbook(inventoryFile),inputXlsx,{fileName:inventoryFile.name});
-      return {transfer:parser.parseTransferWorkbook(await workbook(transferFile),inputXlsx,{fileName:transferFile.name})};
+      // Preserve the production parsers and carry the exact failed source to the UI.
+      const read=globalThis.StoreTransferOccupiedUI.readSource;
+      await read('inventory-file',$('inventory-file').files[0],async file=>parser.parseInventoryWorkbook(await workbook(file),inputXlsx,{fileName:file.name}));
+      const transfer=await read('transfer-file',$('transfer-file').files[0],async file=>parser.parseTransferWorkbook(await workbook(file),inputXlsx,{fileName:file.name}));
+      return {transfer};
     },
     invalidateCalculation(){state.calculation=null;state.formalCalculation=null;$("calculation-results").hidden=true;$("publish-button").disabled=true;updateReady();},onReady:updateReady
   });
@@ -2133,7 +2132,7 @@
   start();
 
   // Read-only readiness for the shared guide; no calculation or write is performed here.
-  globalThis.CompanyGuidance?.register({ statuses: '#occupied-status,#supervisor-new-status,#supervisor-status,#performance-status,#performance-import-status,#performance-auto-status,#hq-status,#source-status,#activity-plan-status,#activity-save-status,#display-exception-dialog-status,#display-exception-page-status,#batch-detail [role="status"],#collaboration-detail [role="status"]', resolve() {
+  globalThis.CompanyGuidance?.register({ statuses: '#inventory-file-error,#transfer-file-error,#occupied-status,#supervisor-new-status,#supervisor-status,#performance-status,#performance-import-status,#performance-auto-status,#hq-status,#source-status,#activity-plan-status,#activity-save-status,#display-exception-dialog-status,#display-exception-page-status,#batch-detail [role="status"],#collaboration-detail [role="status"]', resolve() {
     const S=globalThis.CompanyGuidance.step;
     if (!state.config) return S('先確認公司帳號', '正在取得角色與可查看門市；失敗時請看帳號訊息。', '#account-badge');
     if(state.config.role==='supervisor'&&document.activeElement?.closest('#supervisor-new-products'))return S('唯讀查看區域新品首配','可切換區域／單店查看建議、確認、首次核定與待配狀態；不需再次確認或核准。','#supervisor-new-store');
@@ -2150,6 +2149,8 @@
     if(document.activeElement?.closest('#new-candidate-panel'))return S('確認下採前新品候選','先更新候選，再勾選確認待上市或一般商品；不建立採購單與首配量。','#new-candidate-summary');
     if (!state.files.master || !state.files.marketing) return S('下一步：取得兩項固定來源', '完成公司 Google 授權再自動取得；也可依原流程手動備援。', '#fixed-source-title');
     for(const id of ['inventory-file','sales-files','transfer-file']) if (!$(id).files.length) return S('下一步：備妥本次必要資料', '請依卡片說明提供最新庫存、近12週銷售及期間調撥單。', '#'+id);
+    const sourceFailure=state.occupiedUI.failure();
+    if(sourceFailure?.sourceId&&sourceFailure.sourceId!=='occupied-file')return S('下一步：修正'+sourceFailure.sourceLabel,sourceFailure.message,'#'+sourceFailure.sourceId+'-error');
     if(state.occupiedUI.hasIssues()) return S('下一步：處理佔用異常','正常資料已自動判讀；在佔用卡片按查看異常，只需處理列出的例外。','#occupied-read');
     if(!state.occupiedUI.ready()) return S('下一步：產生本週調撥建議','佔用將隨計算自動檢查；只有例外才需處理，不必逐筆確認。','#calculate-button');
     return S('下一步：產生本週調撥建議', '確認門市、模式及日期後，再按原本的產生建議按鈕。', '#calculate-button');

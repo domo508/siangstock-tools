@@ -1,6 +1,6 @@
 (function(root){
  'use strict';
- const VERSION='20261207-transfer-upload-cis-r1';
+ const VERSION='20261214-transfer-source-feedback-r1';
  function normalize(v){return String(v??'').normalize('NFKC').trim();}
  function isCustomSku(value){return /^(?:SA|SB|O)/.test(normalize(value).toUpperCase());}
  function createdDate(value,X){
