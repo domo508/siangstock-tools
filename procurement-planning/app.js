@@ -15,7 +15,7 @@
     "寬沐": Object.freeze(["新竹東區門市", "文心秀泰門市", "誠品480門市", "新莊門市", "其它實體門市"])
   });
   const MAX_SEASONAL_SOURCE_BYTES = 45 * 1024 * 1024;
-  const APP_VERSION = "20261207-procurement-stage-three-cis-r1";
+  const APP_VERSION = "20261214-procurement-download-feedback-r1";
   const state = {
     newCalculationBusy: false, masterGuardBusy: false,
     importProgress: null, shortageBulkBusy: false, shortageBulkRetry: null, config: null, masterFile: null, masterWorkbook: null, inventoryFile: null, pendingFiles: [], transferFile: null,
@@ -180,7 +180,7 @@
     if (!globalThis.CompanyGuidance || !(await globalThis.CompanyGuidance.ensureCurrent())) return false;
     if (state.runtimeOutdated) return false;
     try {
-      const response = await fetch(`version.json?check=${Date.now()}`, { cache: "no-store", credentials: "same-origin" });
+      const response = await fetch(`version.json?check=${Date.now()}`, { cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const manifest = await response.json();
       const latestVersion = String(manifest?.version || "").trim();
@@ -198,7 +198,14 @@
       return false;
     }
   }
-  function setWorkflowStatus(message, type = "") { elements.workflowStatus.textContent = message; elements.workflowStatus.className = `main-status ${type}`.trim(); }
+  function setWorkflowStatus(message, type = "") { elements.workflowStatus.textContent = message; elements.workflowStatus.className = `main-status ${type}`.trim(); if(state.recommendationDownloading)setRecommendationDownloadStatus(message,type); }
+  function setRecommendationDownloadStatus(message,type='') { const node=get('#recommendation-download-status');node.hidden=false;node.textContent=message;node.className=`recommendation-download-status ${type}`.trim(); }
+  function recommendationDownloadProgress(stage) { state.recommendationDownloadStage=stage;setRecommendationDownloadStatus(`處理中：${stage}，請稍候，勿重複點擊。`); }
+  async function recommendationDownloadGate() {
+    const previous=elements.workflowStatus.textContent;
+    if(await workflowGate(false))return true;
+    setRecommendationDownloadStatus(elements.workflowStatus.textContent!==previous?elements.workflowStatus.textContent:(get('#company-guide-title')?.textContent||elements.status.textContent||'版本核對未完成，請重新確認版本後重試。'),'error');return false;
+  }
   function clearWorkflowErrors() {
     elements.workflowErrorList.replaceChildren();
     elements.workflowErrors.hidden = true;
@@ -378,7 +385,7 @@
   async function parseInventoryFile(file) {
     if (typeof Worker === "function") {
       return new Promise((resolve, reject) => {
-        const worker = new Worker("inventory-reader-worker.js?v=20261207-procurement-stage-three-cis-r1");
+        const worker = new Worker("inventory-reader-worker.js?v=20261214-procurement-download-feedback-r1");
         const finish = (callback, value) => { worker.terminate(); callback(value); };
         worker.addEventListener("message", (event) => {
           if (event.data?.ok) finish(resolve, event.data.inventory);
@@ -610,6 +617,10 @@
     renderWorkUnitDashboard();
   }
 
+  function localParentPublicationMessage(draft) {
+    if(!draft.autoShare||draft.autoShare.status==='shared')return '';
+    return `母批次編號：${draft.parentBatchId||draft.id}；未共用原因：${draft.autoShare.message||'上次發布尚未完成，未確認公司共用成功。請保留本機結果，核對公司登入及版本後重試。'}`;
+  }
   function renderResumeDrafts() {
     if (!elements.resumeDraftCard || !elements.resumeDraftList) return;
     const drafts = state.workflowDrafts.filter(isUnfinishedWorkflowDraft);
@@ -628,6 +639,7 @@
       summary.textContent = `${supersededParent ? "舊版母批次・已被新版取代・" : parentDraft ? "目前母批次・" : ""}${draft.activeWorkUnit?.label || "尚未選擇審核單位"}・${workflowStageLabel(draft.stage)}${amount > 0 ? `・${formatCurrency(amount)}` : ""}・${parentVersionSummary(draft)}・最後保存${taipeiDateTime(draft.updatedAt)}`;
       if(draft.autoShare)summary.textContent+=draft.autoShare.status==='shared'?"・已共用":"・尚未確認共用成功，請重試發布";
       copy.append(title, summary);
+      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=livePublication&&!livePublication.error?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
       const actions = document.createElement("div"); actions.className = "resume-draft-actions";
       const resume = document.createElement("button"); resume.type = "button"; resume.className = "primary-button"; resume.textContent = "繼續操作";
       resume.addEventListener("click", async () => {
@@ -637,8 +649,10 @@
       const redownload = document.createElement("button"); redownload.type = "button"; redownload.className = "secondary-button"; redownload.textContent = "重新下載本批報表";
       redownload.addEventListener("click", async () => { try { restoreWorkflowDraft(draft); await downloadRecommendation(); } catch (error) { setWorkflowStatus(`無法重新下載：${error.message}`, "error"); } });
       const publish = document.createElement("button"); publish.type = "button"; publish.className = "secondary-button"; publish.textContent = draft.sharedDraftId ? "更新協作草稿" : "發布協作草稿";
-      if(draft.autoShare?.status==='failed')publish.textContent="重試共用發布";
-      publish.addEventListener("click", async () => { publish.disabled = true; try { if(draft.autoShare?.status==='failed')await autoPublishCompleteParent(draft);else await publishWorkflowDraft(draft); } catch (error) { setWorkflowStatus(`協作草稿發布失敗：${error.message}`, "error"); } finally { publish.disabled = false; } });
+      if(draft.autoShare&&draft.autoShare.status!=='shared')publish.textContent="重試共用發布";
+      publish.disabled=!!state.parentPublishing;
+      if(state.parentPublishing&&state.parentPublicationId===draft.id)publish.textContent="正在處理共用發布…";
+      publish.addEventListener("click", async () => { publish.disabled = true; try { if(draft.autoShare&&draft.autoShare.status!=='shared')await autoPublishCompleteParent(draft);else await publishWorkflowDraft(draft); } catch (error) { parentPublicationStatus(`協作草稿發布未完成：${error.message}。原本機母批次保留。`,true,draft.id);setWorkflowStatus(`協作草稿發布失敗：${error.message}`, "error"); } finally { publish.disabled = !!state.parentPublishing; } });
       const discard = document.createElement("button"); discard.type = "button"; discard.className = "secondary-button"; discard.textContent = "移除本機紀錄";
       discard.addEventListener("click", async () => { if (globalThis.confirm("只移除這筆瀏覽器本機續作紀錄，不會刪除已下載Excel或公司台帳。確定移除？")) await removeWorkflowDraft(draft.id); });
       actions.append(resume, redownload, publish, discard); item.append(copy, actions); fragment.append(item);
@@ -836,27 +850,57 @@
     });}finally{database.close();}
   }
 
-  function parentPublicationStatus(message,error=false){const node=get('#parent-publication-status');node.hidden=false;node.textContent=message;node.className=`main-status ${error?'error':'success'}`;get('#retry-parent-publication').hidden=!state.parentPublishDraft||!!state.parentPublishing;}
+  function parentPublicationStatus(message,error=false,id=state.parentPublicationId||state.parentPublishDraft?.id){
+    const node=get('#parent-publication-status');node.hidden=false;node.textContent=message;node.className=`main-status ${error?'error':'success'}`;
+    if(id){state.parentPublicationFeedback||={};state.parentPublicationFeedback[id]={message,error};for(const note of document.querySelectorAll('[data-parent-publication-id]'))if(note.dataset.parentPublicationId===id){note.textContent=message;note.className=error?'local-parent-publication-error':'local-parent-publication-progress';}}
+    get('#retry-parent-publication').hidden=!state.parentPublishDraft||!!state.parentPublishing;
+  }
+  function completeParentShareSnapshot(draft){
+    const stable=structuredClone(draft),analysis=stable.analysis,cat=analysis?.manualAdditionCatalog;
+    if(!cat||!Array.isArray(cat.rows)||cat.itemCount!==cat.rows.length)throw new Error('母批次商品目錄不完整，未發布；請保留原資料核對。');
+    const known=new Set(cat.rows.map(r=>r.sku));
+    for(const row of analysis.rows||[]){
+      if(known.has(row.sku))continue;
+      if(!row.sku||row.externalPurchaseBlocked!==true||row.suggestedPurchaseQty!==0||row.suggestedPurchaseAmount!==0||!Number.isFinite(row.inventoryQty)||row.inventoryQty<0||!Number.isFinite(row.pendingQty)||row.pendingQty<0)throw new Error(`${row.sku||'未記錄品號'}不在主檔商品目錄，且無法確認為禁止採購的0量稽核列；未發布，不會猜測數量或放行採購。`);
+      cat.rows.push({sku:row.sku,name:row.name,supplier:row.supplier,inventoryQty:row.inventoryQty,pendingQty:row.pendingQty,suggestedPurchaseQty:0,sourceInAnalysis:true,externalPurchaseBlocked:true,automaticExclusionReason:row.automaticExclusionReason||'商品主檔未收錄：僅供歷史分析與稽核，不可新增採購。',masterRecordAvailable:false,readOnlyAuditRow:true});known.add(row.sku);
+    }
+    cat.itemCount=cat.rows.length;
+    return stable;
+  }
   async function autoPublishCompleteParent(draft){
-    if(state.parentPublishing)return;
+    if(state.parentPublishing){parentPublicationStatus(`目前仍在處理母批次 ${state.parentPublicationId||state.parentPublishDraft?.id||''} 的共用發布，尚未確認完成；請保留原頁，不會重複送出。`,false,draft.id);return false;}
+    state.parentPublicationId=draft.id;
+    parentPublicationStatus(`已收到母批次 ${draft.id} 的共用發布請求，正在核對本機資料…`,false,draft.id);
     if(!isParentWorkflowDraft(draft)||draft.stage!=='analysis'||draft.returnScope||draft.firstReview||draft.review||draft.activeWorkUnit||draft.batchId||!draft.analysis?.meta?.calculationStartedAt)throw new Error('僅完整新母批次可自動發布，原回匯及ERP批次不變。');
-    state.parentPublishing=true;updateReadyState();state.parentPublishDraft=structuredClone(draft);get('#retry-parent-publication').hidden=true;parentPublicationStatus(`母批次 ${draft.id} 已完成計算，正在保存本機並發布公司共用…`);
-    const local=structuredClone(draft);
+    state.parentPublishing=true;
+    let local,confirmedDraft,phase='保存本機母批次',timer;
+    const progress=step=>{phase=step;parentPublicationStatus(`母批次 ${draft.id}：${step}，尚未確認共用完成。`,false,draft.id);};
     try{
-      local.autoShare={status:'pending'};await saveLocalDraftSnapshot(local);
-      if(!await checkRuntimeVersion())throw new Error('請保留本機母批次並重新載入最新版後重試共用，不需重新計算。');
-      const stable=structuredClone(draft);delete stable.autoShare;stable.updatedAt=stable.analysis.meta.calculationStartedAt;stable.sharedDraftId='';stable.sharedDraftRevision=0;
-      const encoded=await encodeSharedSnapshot(stable);
-      const result=await postJson('/api/procurement/auto-publish-parent/'+encodeURIComponent(draft.id),{analysisMonth:draft.controls.month,checkpoint:draft.controls.checkpoint,workflowType:draft.workflowType,batchId:'',stage:'analysis',workUnitLabel:'尚未選擇審核單位',parentBatchId:draft.id,workUnitIds:[],supplierSummary:[],amount:0,...encoded,expectedRevision:0},{'X-Procurement-Version':APP_VERSION},'PUT');
-      if(result.draft?.id!==draft.id||result.draft.parentBatchId!==draft.id||result.draft.stage!=='analysis')throw new Error('共用回應身分無法核對，請重新讀取公司來源確認。');
-      local.autoShare={status:'shared',updatedAt:result.draft.updatedAt,updatedBy:result.draft.updatedBy};local.sharedDraftId=result.draft.id;local.sharedDraftRevision=result.draft.revision;
-      await saveLocalDraftSnapshot(local);if(state.draftId===draft.id){state.sharedDraftId=local.sharedDraftId;state.sharedDraftRevision=local.sharedDraftRevision;}
-      state.parentPublishDraft=null;
-      await loadLatestSharedParent(true);
-      parentPublicationStatus(`母批次 ${draft.id} 已發布公司共用；${result.draft.updatedBy}・${taipeiDateTime(result.draft.updatedAt)}。${state.latestSharedParent?.id===draft.id?'主入口已採用此筆完整母批次。':state.latestSharedParent?'主入口已有較新母批次，本筆保留於舊批次供接續／查詢。':'主入口狀態暫時無法核對，請重新整理確認；不需重新計算。'}`);
+      updateReadyState();await new Promise(resolve=>setTimeout(resolve,0));
+      state.parentPublishDraft=structuredClone(draft);local=structuredClone(draft);get('#retry-parent-publication').hidden=true;
+      progress(phase);timer=setInterval(()=>parentPublicationStatus(`母批次 ${draft.id} 仍在等待「${phase}」完成；請保留原頁，不會自動重送。`,false,draft.id),20000);
       renderResumeDrafts();
-    }catch(error){local.autoShare={status:'failed',message:error.message};try{await saveLocalDraftSnapshot(local);}catch(storageError){console.warn('本機母批次保存未完成',storageError);}state.parentPublishDraft=local;parentPublicationStatus(`母批次 ${draft.id} 尚未確認共用成功：${error.message}。原公司共用母批次保留；請先保留本機結果，再按「重試共用發布」，不要重新計算。`,true);renderResumeDrafts();}
-    finally{state.parentPublishing=false;get('#retry-parent-publication').hidden=!state.parentPublishDraft;updateReadyState();}
+      local.autoShare={status:'pending'};await saveLocalDraftSnapshot(local);
+      progress('核對工具版本');if(!await checkRuntimeVersion())throw new Error('請保留本機母批次並重新載入最新版後重試共用，不需重新計算。');
+      const stable=completeParentShareSnapshot(draft);delete stable.autoShare;stable.updatedAt=stable.analysis.meta.calculationStartedAt;stable.sharedDraftId='';stable.sharedDraftRevision=0;
+      progress('壓縮與檢查計算快照');const encoded=await encodeSharedSnapshot(stable);
+      progress('傳送公司共用並等待確認');
+      let result;
+      try{result=await postJson('/api/procurement/auto-publish-parent/'+encodeURIComponent(draft.id),{analysisMonth:draft.controls.month,checkpoint:draft.controls.checkpoint,workflowType:draft.workflowType,batchId:'',stage:'analysis',workUnitLabel:'尚未選擇審核單位',parentBatchId:draft.id,workUnitIds:[],supplierSummary:[],amount:0,...encoded,expectedRevision:0},{'X-Procurement-Version':APP_VERSION},'PUT',{signal:AbortSignal.timeout(45000)});}
+      catch(error){if(['AbortError','TimeoutError'].includes(error.name))throw new Error('發布回覆逾時，結果尚未確認；請保留本機資料並核對公司共用狀態。重試仍使用同一母批次，不會另建編號。');throw error;}
+      if(result.draft?.id!==draft.id||result.draft.parentBatchId!==draft.id||result.draft.stage!=='analysis')throw new Error('共用回應身分無法核對，請重新讀取公司來源確認。');
+      confirmedDraft=result.draft;local.autoShare={status:'shared',updatedAt:result.draft.updatedAt,updatedBy:result.draft.updatedBy};local.sharedDraftId=result.draft.id;local.sharedDraftRevision=result.draft.revision;
+      progress('保存已確認的共用結果');await saveLocalDraftSnapshot(local);if(state.parentBatchId===draft.id&&!state.activeWorkUnit){state.sharedDraftId=local.sharedDraftId;state.sharedDraftRevision=local.sharedDraftRevision;}
+      state.parentPublishDraft=null;
+      progress('更新公司共用入口');await loadLatestSharedParent(true);
+      parentPublicationStatus(`母批次 ${draft.id} 已發布公司共用；${result.draft.updatedBy}・${taipeiDateTime(result.draft.updatedAt)}。${state.latestSharedParent?.id===draft.id?'主入口已採用此筆完整母批次。':state.latestSharedParent?'主入口已有較新母批次，本筆保留於舊批次供接續／查詢。':'主入口狀態暫時無法核對，請重新整理確認；不需重新計算。'}`,false,draft.id);
+      renderResumeDrafts();return true;
+    }catch(error){
+      if(confirmedDraft){state.parentPublishDraft=null;if(state.parentBatchId===draft.id&&!state.activeWorkUnit){state.sharedDraftId=confirmedDraft.id;state.sharedDraftRevision=confirmedDraft.revision;}parentPublicationStatus(`公司已確認母批次 ${draft.id} 共用成功，但「${phase}」未完成：${error.message}。請重新整理公司共用入口核對，不需重算或另建母批次。`,true,draft.id);renderResumeDrafts();return false;}
+      local||=structuredClone(draft);local.autoShare={status:'failed',message:`${phase}：${error.message}`,failedAt:new Date().toISOString()};
+      try{await saveLocalDraftSnapshot(local);}catch(storageError){console.warn('本機母批次保存未完成',storageError);}
+      state.parentPublishDraft=local;parentPublicationStatus(`母批次 ${draft.id} 尚未確認共用成功：${local.autoShare.message}。原公司共用及本機資料保留，不需重新計算。`,true,draft.id);renderResumeDrafts();return false;
+    }finally{clearInterval(timer);state.parentPublishing=false;get('#retry-parent-publication').hidden=!state.parentPublishDraft;renderResumeDrafts();updateReadyState();}
   }
 
   async function loadLatestSharedParent(force=false){
@@ -967,6 +1011,7 @@
       const summary = document.createElement("p");
       summary.textContent = `${supersededParent ? "舊版母批次・已被新版取代・僅供查閱・" : parentDraft ? "本月份保留母批次・接續／查閱・" : ""}${workflowStageLabel(draft.stage)}・${formatCurrency(draft.amount)}・第${draft.revision}版・${parentVersionSummary(draft)}・${draft.updatedBy}更新於${taipeiDateTime(draft.updatedAt)}`;
       copy.append(title, summary);
+      const livePublication=state.parentPublicationFeedback?.[draft.id],publicationMessage=livePublication?.message||localParentPublicationMessage(draft);if(publicationMessage){const note=document.createElement('p');note.className=livePublication&&!livePublication.error?'local-parent-publication-progress':'local-parent-publication-error';note.setAttribute('role','status');note.setAttribute('aria-live','polite');note.dataset.parentPublicationId=draft.id;note.textContent=publicationMessage;copy.append(note);}
       const actions = document.createElement("div"); actions.className = "resume-draft-actions";
       const open = document.createElement("button"); open.type = "button"; open.className = "primary-button"; open.textContent = supersededParent ? "查看舊版" : "接續操作";
       open.addEventListener("click", async () => {
@@ -1228,7 +1273,7 @@
       }
       const totalBytes = sourceFiles.reduce((sum, file) => sum + Number(file.size || 0), 0);
       setModelProgress(`已找到${sourceFiles.length}份Excel（${formatNumber(totalBytes / 1024 / 1024)} MB），正在啟動背景回測…`);
-      const worker = new Worker("seasonal-model-worker.js?v=20261207-procurement-stage-three-cis-r1");
+      const worker = new Worker("seasonal-model-worker.js?v=20261214-procurement-download-feedback-r1");
       state.modelWorker = worker; updateModelControls();
       const masterBuffer = await state.masterFile.arrayBuffer();
       await workerRequest(worker, { type: "initialize", masterBuffer, masterName: state.masterFile.name, blacklist: blacklistEntries() }, [masterBuffer]);
@@ -1422,7 +1467,7 @@
   async function loadLedger() {
     if (!state.config || !elements.month.value) return false;
     try {
-      const response = await fetch(`/api/procurement/ledger?month=${encodeURIComponent(elements.month.value)}`, { headers: { Accept: "application/json" }, cache: "no-store" });
+      const response = await fetch(`/api/procurement/ledger?month=${encodeURIComponent(elements.month.value)}`, { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(30000) });
       const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       state.ledger = result; elements.purchasedToDate.value = String(Number(result.totals.committedAmount || 0));
@@ -1462,7 +1507,7 @@
     context.textContent=resume ? `正在接續${elements.month.value}原批次。國內承諾依實際核准月；國外訂金依原下單日、餘款依到貨月。${state.crossMonthBudget?.message || '核准前將核對當月額度。'}` : '正在核對原批次與最新台帳；核對完成前不能回匯或送出。';
   }
   async function fetchContinuationJson(url) {
-    const response=await fetch(url,{cache:'no-store',headers:{Accept:'application/json'}});
+    const response=await fetch(url,{cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(30000)});
     const data=await response.json();if(!response.ok)throw new Error(data.error||`HTTP ${response.status}`);return data;
   }
   async function verifyCrossMonthContinuation(edit=false) {
@@ -3054,7 +3099,7 @@
     };
   }
   function renderWorkUnitDashboard() {
-    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){const origin=state.analysis.meta.newProductOrigin;const note=document.createElement('p');note.textContent=`獨立新品子批次 ${state.draftId}；原母批次 ${origin.id}，庫存截至${origin.sourceDates['庫存']}。僅本次新品進行回匯與核准；原母批次不改。`;elements.workUnitList.replaceChildren(note);for(const r of origin.supplements||[]){const p=document.createElement('p');p.textContent=`${r.sku}補充依據：可用庫存${r.inventoryQty}件（${r.inventoryDate}）、ERP已下單未交${r.pendingQty}件（${r.pendingDate}）；來源${r.source}，由${r.confirmedBy}於${forecastTime(r.confirmedAt)}核對。`;elements.workUnitList.append(p);}elements.workUnitTotal.textContent=`新品 ${state.activeWorkUnit.skuCount}個SKU・${formatCurrency(state.activeWorkUnit.amount)}`;elements.workUnitSelectionStatus.textContent=state.activeWorkUnit.label;elements.download.textContent='下載新品子批次審核表';elements.download.disabled=!!state.returnScope;return;}
+    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){const origin=state.analysis.meta.newProductOrigin;const note=document.createElement('p');note.textContent=`獨立新品子批次 ${state.draftId}；原母批次 ${origin.id}，庫存截至${origin.sourceDates['庫存']}。僅本次新品進行回匯與核准；原母批次不改。`;elements.workUnitList.replaceChildren(note);for(const r of origin.supplements||[]){const p=document.createElement('p');p.textContent=`${r.sku}補充依據：可用庫存${r.inventoryQty}件（${r.inventoryDate}）、ERP已下單未交${r.pendingQty}件（${r.pendingDate}）；來源${r.source}，由${r.confirmedBy}於${forecastTime(r.confirmedAt)}核對。`;elements.workUnitList.append(p);}elements.workUnitTotal.textContent=`新品 ${state.activeWorkUnit.skuCount}個SKU・${formatCurrency(state.activeWorkUnit.amount)}`;elements.workUnitSelectionStatus.textContent=state.activeWorkUnit.label;elements.download.textContent='下載新品子批次審核表';elements.download.disabled=!!state.recommendationDownloading||!!state.returnScope;return;}
     if (!elements.workUnitList || !elements.workUnitTotal) return;
     const units = state.analysis ? planningWorkUnits() : [];
     const total = units.reduce((sum, unit) => sum + Number(unit.amount || 0), 0);
@@ -3067,7 +3112,7 @@
       const card = document.createElement("article"); card.className = `work-unit-card ${activeIds.has(unit.id) ? "is-active" : ""} ${selected ? "is-selected" : ""}`.trim();
       const heading = document.createElement("label"); heading.className = "work-unit-card-heading";
       const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.checked = selected; checkbox.disabled = Boolean(draft);
-      checkbox.setAttribute("aria-label", `選擇${unit.label}`);
+      checkbox.setAttribute("aria-label", `選擇${unit.label}`);checkbox.disabled=!!state.recommendationDownloading;
       const title = document.createElement("strong"); title.textContent = unit.label;
       heading.append(checkbox, title);
       const detail = document.createElement("small"); detail.textContent = `${formatNumber(unit.skuCount)}個SKU・${formatNumber(unit.quantity)}件・${formatCurrency(unit.amount)}`;
@@ -3104,16 +3149,27 @@
     elements.workUnitSelectionStatus.textContent = selectedUnits.length
       ? `已選${selectedUnits.length}個審核單位・${formatNumber(selectedUnits.reduce((sum, unit) => sum + Number(unit.skuCount || 0), 0))}個SKU・${formatCurrency(selectedAmount)}`
       : "請勾選一個或多個審核單位；下載完成後會自動清空，避免帶入下一批。";
-    elements.download.disabled = !selectedUnits.length || Boolean(state.activeWorkUnit && state.returnScope);
+    elements.download.disabled = !!state.recommendationDownloading || !selectedUnits.length || Boolean(state.activeWorkUnit && state.returnScope);
     elements.download.textContent = selectedUnits.length ? `下載已選${selectedUnits.length}個單位的本批報表` : "勾選後下載本批報表";
   }
   async function startSelectedWorkUnits() {
+    if(state.recommendationDownloading)return;
+    state.recommendationDownloading=true;
+    const button=elements.download;button.disabled=true;button.setAttribute('aria-busy','true');
+    const sourceNode=get('#recommendation-download-source');if(sourceNode){sourceNode.hidden=false;sourceNode.textContent=`本次母批次：${state.parentBatchId||state.draftId||'尚未取得編號'}；分析月份：${elements.month.value}；庫存截止：${elements.inventoryDate?.value||'未記錄'}；銷售截止：${elements.salesDate?.value||'未記錄'}。`;}
+    recommendationDownloadProgress('確認工具版本與所選批次');
+    try { renderWorkUnitDashboard();await runSelectedWorkUnitsDownload(); }
+    catch(error) { setWorkflowStatus(`下載未完成（${state.recommendationDownloadStage||'來源核對'}）：${error.message||'未知錯誤'}。原批次資料保留，請依提示修正後重試。`,'error'); }
+    finally { state.recommendationDownloading=false;button.removeAttribute('aria-busy');try{renderWorkUnitDashboard();}catch(error){setRecommendationDownloadStatus(`無法更新下載狀態：${error.message}。請保留原頁資料。`,'error');} }
+  }
+  async function runSelectedWorkUnitsDownload() {
     if(!state.activeWorkUnit&&state.analysis?.meta?.calculationStartedAt&&!state.sharedDraftId){setWorkflowStatus('本次完整母批次尚未確認共用成功；請先按「重試共用發布」，不需重新計算，也不建立重複子批次。','error');return;}
-    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){if(!await workflowGate(false)||state.returnScope)return;try{await assertNewProductNotCommitted(state.analysis.meta.newProductOrigin,state.analysis.rows);await downloadRecommendation();}catch(error){setWorkflowStatus(`新品子批次下載停止：${error.message}`,'error');}return;}
-    if (!await workflowGate(false)) return;
-    if (!await loadLedger()) { setWorkflowStatus("無法核對最新已處理品項，已停止建立分批；請先重新整理公司台帳。", "error"); return; }
+    if(state.analysis?.meta?.newProductOrigin&&state.activeWorkUnit){if(!await recommendationDownloadGate()||state.returnScope)return;try{await assertNewProductNotCommitted(state.analysis.meta.newProductOrigin,state.analysis.rows);await downloadRecommendation();}catch(error){setWorkflowStatus(`新品子批次下載停止：${error.message}`,'error');}return;}
+    if (!await recommendationDownloadGate()) return;
+    recommendationDownloadProgress('核對最新公司台帳');
+    if (!await loadLedger()) { setWorkflowStatus(`無法核對最新已處理品項，已停止建立分批；${elements.ledgerStatus?.textContent||'請先重新整理公司台帳。'}`, "error"); return; }
     const units = planningWorkUnits().filter((unit) => state.selectedWorkUnitIds.has(unit.id));
-    if (!units.length) return;
+    if (!units.length) { setWorkflowStatus("核對後沒有可下載的審核單位；可能已處理或範圍已更新，請重新確認卡片及勾選內容。", "warning"); return; }
     const committed = units.map(unit => workUnitDraft(unit)).find(draft => draft && !draft.analysis && !draft.sharedMetadataOnly);
     if (committed) { setWorkflowStatus(`本審核單位已有正式批次${committed.batchId}，已停止重複建立；請查看已承諾批次。`, "warning"); return; }
     const existing = existingDraftForSelectedUnits(units);
@@ -3137,6 +3193,7 @@
         setWorkflowStatus("已停止建立：本次新版母批次尚未發布到公司協作區，其他同事仍可能看到舊版。", "error");
         return;
       }
+      recommendationDownloadProgress('發布目前母批次至公司共用');
       await publishWorkflowDraft(currentParent);
     }
     const newestParent = newestParentForCurrentPeriod();
@@ -3159,6 +3216,7 @@
         return;
       }
     }
+    recommendationDownloadProgress('核對批次版本及供應商付款規則');
     const unitRows = units.flatMap((unit) => workUnitRows(unit));
     const missingPaymentRules = selectedPaymentSummary(unitRows).reviewSuppliers;
     if (missingPaymentRules.length) {
@@ -3947,6 +4005,7 @@
     const scopeLabel = state.activeWorkUnit.label.replace(/[\\/:*?"<>|]/g, "-").slice(0, 80);
     const workflowLabel = state.analysis.meta?.workflowLabel || "採購建議";
     state.returnScope = new Set(selected);
+    if(state.recommendationDownloading){recommendationDownloadProgress('產生Excel報表與回匯依據');await new Promise(resolve=>setTimeout(resolve,0));}
     const workbook = core.buildRecommendationWorkbook(state.analysis, outputXlsx, { budget: currentBudget(), selectedSuppliers: selected, workUnit: state.activeWorkUnit });
     globalThis.NewProductReuse.appendEvidence(workbook,outputXlsx,state.analysis.meta?.newProductOrigin);
     appendWorkflowSnapshotSheet(workbook, workflowSnapshot("downloaded"));
@@ -3957,6 +4016,7 @@
     setWorkflowStep(elements.workflowStepDownload, "done", `已下載${state.activeWorkUnit.label}`);
     setWorkflowStep(elements.workflowStepFirst, "active", "請回匯剛下載並完成填量的Excel");
     await persistWorkflowDraft("downloaded");
+    if(state.recommendationDownloading)setRecommendationDownloadStatus("已送出Excel下載，請查看瀏覽器下載清單；完成人工填量後，再至第5區回匯這份檔案。","success");
   }
 
   async function activeConsignmentReservations(suppliers = [], { planning = false } = {}) {
@@ -4174,8 +4234,8 @@
       idempotencyKey: `${state.batchId}:submit`
     };
   }
-  async function postJson(url, payload, headers = {}, method = "POST") {
-    const response = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-Procurement-Version": APP_VERSION, ...headers }, body: JSON.stringify(payload) });
+  async function postJson(url, payload, headers = {}, method = "POST", options = {}) {
+    const response = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-Procurement-Version": APP_VERSION, ...headers }, body: JSON.stringify(payload), ...(options.signal?{signal:options.signal}:{}) });
     const result = await response.json().catch(() => ({ error: `HTTP ${response.status}` }));
     if (!response.ok) {
       const error = new Error(result.error || `HTTP ${response.status}`);
@@ -4509,7 +4569,7 @@
     context(target){const area=target.closest?.('#new-product-card,#closing-card,#decision-query-card,#activity-transfer-result,#activity-demand-card,#workflow-panel,#source-title,#source-panel,#manual-source-title,#analyze-button,#result-panel,#budget-panel');if(area){guidanceContext=area.id==='new-product-card'?'new-product':area.id==='closing-card'?'closing':area.id==='decision-query-card'?'decision-query':area.id==='activity-transfer-result'?'activity-handoff':area.id==='activity-demand-card'?'activity-settings':area.id==='workflow-panel'?'workflow':area.id==='result-panel'?'results':area.id==='budget-panel'?'budget':'sources';}return guidanceContext;},
     acceptStatus(status){if(guidanceContext==='new-product')return !!status.closest('#new-product-card');if(guidanceContext==='closing')return status.id==='closing-status';if(state.summaryActionBusy)return !!status.closest('#workflow-panel');if(guidanceContext==='decision-query')return status.id==='decision-status';if(guidanceContext==='activity-settings')return !!status.closest('#activity-demand-card');if(guidanceContext==='activity-handoff')return !!status.closest('#activity-transfer-result');if(guidanceContext==='budget')return ['budget-plan-status','cost-snapshot-status'].includes(status.id);if(guidanceContext==='workflow')return !!status.closest('#workflow-panel');if(guidanceContext==='sources')return ['parent-publication-status','master-guard-status','main-status','source-status','model-run-status','inventory-file-name','pending-files-name','transfer-file-name','sales-files-name'].includes(status.id);if(guidanceContext==='results')return ['main-status','month-end-status'].includes(status.id);return true;},
     progress(){return globalThis.ProcurementGuidance.progress(guidanceSnapshot());},
-    statuses:'#parent-publication-status,#new-product-reuse-status,#closing-status,#cross-month-context,#decision-status,#master-guard-status,#main-status,#source-status,#workflow-status,#special-workflow-status,#model-run-status,#store-shortage-status,#budget-plan-status,#cost-snapshot-status,#month-end-status,#transfer-activity-status,#activity-registry-status,#inventory-file-name,#pending-files-name,#transfer-file-name,#sales-files-name',
+    statuses:'#recommendation-download-status,#parent-publication-status,#new-product-reuse-status,#closing-status,#cross-month-context,#decision-status,#master-guard-status,#main-status,#source-status,#workflow-status,#special-workflow-status,#model-run-status,#store-shortage-status,#budget-plan-status,#cost-snapshot-status,#month-end-status,#transfer-activity-status,#activity-registry-status,#inventory-file-name,#pending-files-name,#transfer-file-name,#sales-files-name',
     resolve(){return globalThis.ProcurementGuidance.resolve(guidanceSnapshot());}
   });
 })();

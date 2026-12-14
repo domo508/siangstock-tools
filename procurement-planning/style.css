@@ -1344,3 +1344,17 @@ body.cross-month-resume .stage-three,body.cross-month-resume .stage-two-results{
 
 
 #latest-shared-parent{overflow-wrap:anywhere;min-width:0}#latest-shared-parent p{margin:6px 0;line-height:1.7}#latest-shared-parent button,#retry-parent-publication{max-width:100%;white-space:normal}#shared-draft-list>details{border:1px solid #d8e4e8;border-radius:12px;padding:12px;min-width:0}#shared-draft-list>details>summary{cursor:pointer;font-weight:700;color:var(--ink,#17324d)}#shared-draft-list>details>.resume-draft-item{margin-top:12px}
+
+.recommendation-download-action { display:grid; gap:10px; width:min(100%,480px); min-width:0; justify-items:stretch; }
+.recommendation-download-status { margin:0; padding:10px 12px; border:1px solid #bad5df; border-radius:10px; color:#17324d; background:#eef7fa; font-size:.9rem; line-height:1.65; overflow-wrap:anywhere; }
+.recommendation-download-status[hidden] { display:none; }
+.recommendation-download-status.error { color:#8b3029; border-color:#e7b8b0; background:#fff3f0; }
+.recommendation-download-status.warning { color:#785515; border-color:#e3ce99; background:#fff8e8; }
+.recommendation-download-status.success { color:#2f725b; border-color:#b9ddd1; background:#eef8f2; }
+@media(max-width:640px){.recommendation-download-action{width:100%;}}
+
+.recommendation-download-source { margin:0;font-size:.82rem;line-height:1.6;color:var(--muted);overflow-wrap:anywhere; }.recommendation-download-source[hidden]{display:none;}
+
+.local-parent-publication-error {padding:10px 12px;border:1px solid #e7b8b0;border-radius:10px;background:#fff3f0;color:#8b3029!important;overflow-wrap:anywhere;}
+
+.local-parent-publication-progress{padding:10px 12px;border:1px solid #bad5df;border-radius:10px;background:#eef7fa;color:#17324d!important;overflow-wrap:anywhere;}
