@@ -4,7 +4,7 @@ import {describe,it,expect} from 'vitest';
 const app=readFileSync('../procurement-planning/app.js','utf8');
 function fixture(){
  const parent={id:'P',parentBatchId:'P',stage:'analysis'},state={analysis:{meta:{calculationStartedAt:'2026-12-14T01:00:00Z'}},parentBatchId:'P',draftId:'C',activeWorkUnit:{},workflowDrafts:[parent],draftStage:'reviewed',review:{errors:[]},config:{permissions:{canApprove:true}}},calls=[],elements={submitApproval:{},approve:{}};
- const c={state,elements,workflowGate:async()=>true,setWorkflowStatus:m=>calls.push(m),fetchSharedWorkflowDraft:async()=>({id:'P',snapshot:parent}),decodeSharedSnapshot:async r=>r.snapshot,isParentWorkflowDraft:d=>d.id==='P',autoPublishCompleteParent:async()=>{calls.push('publish');return true;},loadLedger:async()=>{calls.push('ledger');return true;},workflowSnapshot:()=>({id:'C',parentBatchId:'P'}),saveSharedWorkflowDraft:async(d,r)=>{calls.push(['sync',r]);return {id:'C',parentBatchId:'P'};},updateSharedMetadata:async()=>calls.push('metadata'),newBatchId:()=>{calls.push('batchID');return 'B';},refreshCrossMonthBudget:async()=>{},postJson:async()=>calls.push('submit'),batchPayload:()=>({}),persistWorkflowDraft:async()=>calls.push('persist'),setWorkflowStep:()=>{}};
+ const c={state,elements,submissionParentSnapshot:async()=>{const p=state.workflowDrafts.find(d=>d.id===state.parentBatchId);if(!p)throw new Error("缺原母批次");return p;},workflowGate:async()=>true,setWorkflowStatus:m=>calls.push(m),fetchSharedWorkflowDraft:async()=>({id:'P',snapshot:parent}),decodeSharedSnapshot:async r=>r.snapshot,isParentWorkflowDraft:d=>d.id==='P',autoPublishCompleteParent:async()=>{calls.push('publish');return true;},loadLedger:async()=>{calls.push('ledger');return true;},workflowSnapshot:()=>({id:'C',parentBatchId:'P'}),saveSharedWorkflowDraft:async(d,r)=>{calls.push(['sync',r]);return {id:'C',parentBatchId:'P'};},updateSharedMetadata:async()=>calls.push('metadata'),newBatchId:()=>{calls.push('batchID');return 'B';},refreshCrossMonthBudget:async()=>{},postJson:async()=>calls.push('submit'),batchPayload:()=>({}),persistWorkflowDraft:async()=>calls.push('persist'),setWorkflowStep:()=>{}};
  vm.createContext(c);vm.runInContext(app.slice(app.indexOf('  async function ensureSubmissionSharedSource('),app.indexOf('  async function approveBatch(')),c);return {c,state,calls,elements};
 }
 describe('本機先下載，正式送審前確認原母批次及同步',()=>{
@@ -16,4 +16,35 @@ describe('本機先下載，正式送審前確認原母批次及同步',()=>{
  it('等待中回匯內容切換則停止，不送錯批次',async()=>{const f=fixture();f.c.loadLedger=async()=>{f.state.review={errors:[]};return true;};await f.c.submitForApproval();expect(f.calls).not.toContain('submit');expect(f.calls.some(x=>String(x).includes('操作批次已變更'))).toBe(true);});
  it('雙擊等待只同步及送台帳一次',async()=>{const f=fixture();let release;f.c.fetchSharedWorkflowDraft=()=>new Promise(r=>release=r);const a=f.c.submitForApproval(),b=f.c.submitForApproval();await new Promise(r=>setImmediate(r));release({id:'P',snapshot:f.state.workflowDrafts[0]});await Promise.all([a,b]);expect(f.calls.filter(x=>x==='submit')).toHaveLength(1);});
  it('舊快照沿原規則；新版下載警示與後端原子防重複保留',async()=>{const f=fixture();delete f.state.analysis.meta.calculationStartedAt;await f.c.ensureSubmissionSharedSource();expect(f.calls).toEqual([]);expect(app).toContain('母批次尚未確認共用，其他同仁暫時讀不到');const server=readFileSync('worker/src/procurement.ts','utf8');expect(server).toContain("WHERE (? = '' OR NOT EXISTS");expect(server).toContain('不能重複送出');});
+});
+
+import {completeParentPayload} from '../worker/src/procurement-parent';
+function publicationFixture() {
+ const f=fixture(),source=readFileSync('test/procurement-auto-parent.test.js','utf8');
+ vm.runInContext(source.slice(source.indexOf('function draft('),source.indexOf('async function payload(')),f.c);
+ const parent=f.c.draft('20261214010000','integration'),id=parent.id;
+ Object.assign(f.state,{parentBatchId:id,draftId:id+'-child',sharedDraftId:'',workflowDrafts:[parent],analysis:structuredClone(parent.analysis),review:{errors:[],rows:[{sku:'SYNTHETIC',finalQty:7,reason:'人工補貨',approvedAmount:70},{sku:'ZERO',finalQty:0,reason:'明確歸零',approvedAmount:0}],totals:{approvedAmount:70}},firstReview:{rows:[{sku:'SYNTHETIC',confirmedQty:7}]},returnScope:new Set(['合成供應商'])});
+ const node=()=>({hidden:true,textContent:'',className:''}),nodes={'#parent-publication-status':node(),'#retry-parent-publication':node()},note={dataset:{parentPublicationId:id}};
+ let remote=null,attempts=0,mode='success',hold=null,childSyncs=0;
+ Object.assign(f.c,{document:{querySelectorAll:()=>[note]},get:k=>nodes[k],structuredClone,setTimeout,clearTimeout,setInterval,clearInterval,AbortSignal,Date,console,TextEncoder,TextDecoder,crypto:globalThis.crypto,Uint8Array,Blob,Response,CompressionStream,DecompressionStream,btoa,atob,APP_VERSION:'fixture',updateReadyState:()=>{},renderResumeDrafts:()=>{},checkRuntimeVersion:async()=>true,taipeiDateTime:x=>x,isParentWorkflowDraft:d=>!!d&&!d.activeWorkUnit&&d.id===d.parentBatchId,saveLocalDraftSnapshot:async d=>{f.state.workflowDrafts=[structuredClone(d),...f.state.workflowDrafts.filter(x=>x.id!==d.id)];},loadLatestSharedParent:async()=>{f.state.latestSharedParent=remote;},fetchSharedWorkflowDraft:async()=>{if(!remote)throw Object.assign(new Error('not found'),{status:404});return remote;},workflowSnapshot:()=>({id:f.state.draftId,parentBatchId:id,sharedDraftRevision:0}),saveSharedWorkflowDraft:async()=>{childSyncs++;return {id:f.state.draftId,parentBatchId:id};},postJson:async(url,payload)=>{
+  if(!url.includes('/auto-publish-parent/')){f.calls.push('submit');return {};}
+  attempts++;if(hold)await hold;if(mode==='failure')throw new Error('合成公司共用拒絕：來源完整性未通過');if(mode==='timeout')throw Object.assign(new Error('timeout'),{name:'TimeoutError'});
+  await completeParentPayload(payload.payload,payload.payloadEncoding,{id,month:'2026-12',checkpoint:'month-start',workflowType:'system_recommendation'});
+  remote={id,parentBatchId:id,stage:'analysis',revision:1,updatedAt:'2026-12-14T01:01:00Z',updatedBy:'operator@example.test',...payload};return {draft:remote};
+ }});
+ vm.runInContext(app.slice(app.indexOf('  function snapshotJson('),app.indexOf('  function sharedDraftSuppliers(')),f.c);
+ vm.runInContext(app.slice(app.indexOf('  function parentPublicationStatus('),app.indexOf('  async function loadLatestSharedParent(')),f.c);
+ return {...f,parent,nodes,note,attempts:()=>attempts,childSyncs:()=>childSyncs,setMode:v=>mode=v,setHold:v=>hold=v};
+}
+describe('實際完整母批次發布與送審串接',()=>{
+ it('404後實際gzip與SHA及後端驗證通過，再同步子批次送審，原量與回匯內容不變',async()=>{
+  const f=publicationFixture(),before=JSON.stringify(f.state.review),first=JSON.stringify(f.state.firstReview),original=JSON.stringify(f.parent);
+  await f.c.submitForApproval();expect(f.attempts()).toBe(1);expect(f.childSyncs()).toBe(1);expect(f.calls.filter(x=>x==='submit')).toHaveLength(1);expect(JSON.stringify(f.state.review)).toBe(before);expect(JSON.stringify(f.state.firstReview)).toBe(first);expect(JSON.stringify(f.parent)).toBe(original);expect(f.state.sharedDraftId).toBe('');expect(f.state.workflowDrafts[0].autoShare.status).toBe('shared');expect(f.state.returnScope.has('合成供應商')).toBe(true);
+ });
+ it.each(['failure','timeout'])('%s停止送審、原卡片保留詳細原因，不送台帳且保留人工量及明確0',async mode=>{
+  const f=publicationFixture(),before=JSON.stringify(f.state.review);f.setMode(mode);await f.c.submitForApproval();expect(f.attempts()).toBe(1);expect(f.childSyncs()).toBe(0);expect(f.calls).not.toContain('submit');expect(f.state.batchId).toBeUndefined();expect(f.calls.some(x=>String(x).includes('原回匯內容保留'))).toBe(true);expect(f.note.textContent).toContain(mode==='failure'?'來源完整性未通過':'結果尚未確認');expect(f.nodes['#parent-publication-status'].textContent).toBe(f.note.textContent);expect(f.state.workflowDrafts[0].autoShare.message).toContain(mode==='failure'?'來源完整性未通過':'結果尚未確認');expect(JSON.stringify(f.state.review)).toBe(before);expect(f.elements.submitApproval.disabled).toBe(false);
+ });
+ it('發布等待中連按不重送；失敗後再明確送審才重試，沿原編號與回匯內容',async()=>{
+  const f=publicationFixture(),before=JSON.stringify(f.state.review);let release;f.setMode('failure');f.setHold(new Promise(r=>release=r));const run=f.c.submitForApproval();for(let n=0;n<20&&!f.attempts();n++)await new Promise(r=>setTimeout(r,2));expect(f.elements.submitApproval.disabled).toBe(true);await f.c.submitForApproval();expect(f.attempts()).toBe(1);release();await run;await new Promise(r=>setTimeout(r,10));expect(f.attempts()).toBe(1);f.setHold(null);f.setMode('success');await f.c.submitForApproval();expect(f.attempts()).toBe(2);expect(f.calls.filter(x=>x==='submit')).toHaveLength(1);expect(f.state.parentBatchId).toBe(f.parent.id);expect(JSON.stringify(f.state.review)).toBe(before);expect(f.state.workflowDrafts[0].autoShare.previousFailure.message).toContain('來源完整性未通過');
+ });
 });
